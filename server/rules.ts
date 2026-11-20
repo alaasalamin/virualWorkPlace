@@ -74,3 +74,26 @@ export const needsOwner = (command: unknown) => typeof command !== 'string' || S
 
 // A bare "Bash" from before rules existed allowed every command; it no longer counts.
 export const isLegacyRule = (rule: string) => rule === 'Bash';
+
+// For the security duo, which works against a live server: things that could lock the owner out of it, take it
+// down or flood it are asked about every time, wherever they sit in the command (usually inside an ssh call).
+const ON_SERVER = new RegExp(
+  [
+    String.raw`\b(reboot|shutdown|poweroff|halt|init\s+[06])\b`,
+    String.raw`\b(ufw|iptables|ip6tables|nft|firewall-cmd)\b`,
+    String.raw`\bsshd_config\b|\bauthorized_keys\b`,
+    String.raw`\b(systemctl|service)\s+\S*\s*(stop|restart|disable|mask)\b`,
+    String.raw`\b(userdel|usermod|passwd|chpasswd|visudo)\b`,
+    String.raw`\brm\s+-[a-zA-Z]*[rR]`,
+    String.raw`\b(mkfs\S*|fdisk|parted)\b|\bdd\s+if=`,
+    String.raw`\b(apt|apt-get|dnf|yum)\s+(-\S+\s+)*(upgrade|dist-upgrade|full-upgrade|remove|purge|autoremove)\b`,
+    String.raw`\b(DROP|TRUNCATE)\s+(TABLE|DATABASE)\b`,
+    String.raw`\b(hping3?|slowloris|slowhttptest|goldeneye|siege|wrk|hydra|medusa|ncrack|patator|masscan)\b`,
+    String.raw`\bab\s+-`,
+    String.raw`--script[= ]\S*(dos|brute|exploit|intrusive)`,
+    String.raw`--(os-shell|os-cmd|sql-shell|dump|dump-all|file-write)\b`,
+  ].join('|'),
+  'i',
+);
+
+export const needsOwnerOnServer = (command: unknown) => typeof command !== 'string' || ON_SERVER.test(command);

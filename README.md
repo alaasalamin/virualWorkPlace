@@ -32,6 +32,16 @@ a process prints its address and the port answers, red if it exits or stops answ
 for its output. Click the button again to stop everything it started; stopping the office stops
 them too. The preview opens on the running server's address.
 
+Each building has a "Hire VPS security" button. It asks for the address of the server the project runs
+on and, optionally, an SSH login, then seats two Fable agents in the corners of the office: an attacker in
+a black hood on the left and a defender in a white hat on the right. "Start round" has the attacker test the
+server from outside and report each weakness it can prove; the defender then fixes them over SSH and hardens
+the server; the attacker retests the fixes. Findings score points (critical 8, high 5, medium 3, low 1) for
+the attacker when found and for the defender once the fix is verified, and the score sits under each desk.
+The attacker may only test that one server, and neither may flood it, delete data or lock you out: commands
+that touch the firewall, SSH settings, services, users or packages, and scans aimed at any other host, ask
+you every time, even with "Work without asking me" ticked. Only point it at a server you own or rent.
+
 Each team has a safe (bottom-left of its office) for environment variables per
 environment (local, prod, …). It's encrypted with AES-256-GCM in `data/vaults/`, with
 the key in your macOS Keychain under "agent-office-vault". Team members can list keys,

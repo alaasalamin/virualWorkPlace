@@ -19,7 +19,7 @@ const minimap = $('minimap');
 
 const cam = { x: ROOM_W / 2, y: ROOM_H / 2, z: 0.6 };
 let teams = [];
-let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onCamera: () => {} };
+let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {} };
 let alertTeams = new Set();
 
 export const cellToWorld = (col, row) => ({ x: col * CELL_W, y: row * CELL_H });
@@ -222,6 +222,7 @@ function makeRoom(team) {
     <div class="wall">
       <button class="sign" title="Rename team"></button>
       <div class="room-actions">
+        <button class="sec-btn" title="An attacker and a defender who test and secure this project's server">Hire VPS security</button>
         <button class="reset-team" title="Clear every agent's memory, like /clear">Reset</button>
         <button class="delete-team" title="Remove this team and its agents. The project folder stays.">Delete team</button>
       </div>
@@ -256,6 +257,8 @@ function makeRoom(team) {
           <ul class="run-services"></ul>
         </div>
       </div>
+      <div class="sec-corner sec-red"><button class="sec-plate" hidden></button></div>
+      <div class="sec-corner sec-blue"><button class="sec-plate" hidden></button></div>
       <div class="stage">
         <div class="team"></div>
         <div class="front"></div>
@@ -267,6 +270,8 @@ function makeRoom(team) {
   el.querySelector('.tv').addEventListener('click', () => handlers.onPreview(team.id));
   el.querySelector('.safe').addEventListener('click', () => handlers.onSafe(team.id));
   el.querySelector('.run-btn').addEventListener('click', () => handlers.onRun(team.id));
+  el.querySelector('.sec-btn').addEventListener('click', () => handlers.onSecurity(team.id));
+  for (const plate of el.querySelectorAll('.sec-plate')) plate.addEventListener('click', () => handlers.onSecurity(team.id));
   el.querySelector('.run-services').addEventListener('click', (e) => {
     const row = e.target.closest('li[data-service]');
     if (row && !e.target.closest('a')) handlers.onRunLog(team.id, row.dataset.service);

@@ -158,6 +158,51 @@
     </div>
   </dialog>
 
+  <dialog class="board-dialog sec-dialog" id="sec-dialog" aria-labelledby="sec-title">
+    <header class="dialog-head">
+      <h2 id="sec-title">VPS security</h2>
+      <button class="icon-btn" id="sec-close" aria-label="Close security">✕</button>
+    </header>
+    <div class="sec-body">
+      <section id="sec-arena" hidden>
+        <div class="sec-vs" id="sec-vs"></div>
+        <div class="sec-controls">
+          <button class="btn go" id="sec-round">Start round 1</button>
+          <p><b id="sec-phase"></b><small id="sec-round-note"></small></p>
+        </div>
+      </section>
+      <form id="sec-setup" class="sec-setup" hidden>
+        <p class="sec-intro">Two Fable agents move into this office: an attacker on the left who looks for ways into your server, and a defender on the right who closes them. They score points against each other, and your server gets safer either way.</p>
+        <label>Server address
+          <input name="host" required maxlength="253" autocomplete="off" spellcheck="false" placeholder="example.com or 203.0.113.7">
+          <small>The attacker tests this server and nothing else. If it sits behind Cloudflare or another proxy, use the server's own IP.</small>
+        </label>
+        <label>SSH login for the defender
+          <input name="ssh" maxlength="120" autocomplete="off" spellcheck="false" placeholder="deploy@example.com, or an alias from ~/.ssh/config">
+          <small>Uses the SSH keys on this Mac; no password is stored. Leave empty and the defender writes the fixes for you to apply.</small>
+        </label>
+        <label>Notes on scope (optional)
+          <input name="notes" maxlength="600" autocomplete="off" placeholder="e.g. Don't touch the mail server. The shop's checkout is live.">
+        </label>
+        <label class="sec-check">
+          <input type="checkbox" name="authorised" required>
+          <span>This is my server, and I allow it to be tested. Testing a server you don't own or rent is illegal.</span>
+        </label>
+        <p class="form-error" id="sec-error" hidden></p>
+        <div class="actions"><button type="submit" class="btn go" id="sec-hire">Hire the attacker and the defender</button></div>
+        <small class="sec-rules">Neither may flood the server, delete data or lock you out. Commands that touch the firewall, SSH settings, services, users or packages always ask you first, even if you let them work without asking.</small>
+      </form>
+      <h3 id="sec-findings-head" hidden>Findings</h3>
+      <div id="sec-findings"></div>
+      <details class="sec-hardening" id="sec-hardening" hidden></details>
+      <div class="sec-foot" id="sec-foot" hidden>
+        <button type="button" class="link-btn" id="sec-edit">Change the server details</button>
+        <button type="button" class="link-btn danger" id="sec-fire">Let both go</button>
+        <small>Findings and the score stay with the team.</small>
+      </div>
+    </div>
+  </dialog>
+
   <aside class="panel" id="panel" hidden aria-label="Chat">
     <header class="panel-head">
       <div class="panel-portrait" id="p-portrait"></div>

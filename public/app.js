@@ -7,6 +7,7 @@ import { initDiff, initPreview, onRevertResult, openPreview, openTaskDiff, rende
 import { initSafe, openSafe, onSafeEvent } from './safe.js';
 import { renderDials } from './dials.js';
 import { initRun, onRunEvent, openRunLog, renderRun, runUrl } from './run.js';
+import { initSecurity, onSecurityEvent, openSecurity, refreshSecurity, renderArena } from './security.js';
 import { initVisits, onPeer, onMessage as visitMessage, onDelta as visitDelta, onStatus as visitStatus } from './visits.js';
 
 const $ = (id) => document.getElementById(id);
@@ -69,6 +70,8 @@ function autoApprove(ap) {
     return true;
   }
   if (ap.kind !== 'tool' || !who || who.isOrchestrator || !isTrusted(who)) return false;
+  // The office itself decided this one needs the owner (a command against a live server, say).
+  if (ap.data?.risky) return false;
   // A command that was cut off for display can't be judged here.
   const shown = String(ap.detail ?? '').split('\n\nWhy:')[0];
   if (ap.toolName === 'Bash' && (shown.endsWith('…') || risky(shown))) return false;
@@ -157,12 +160,17 @@ function onEvent(e) {
     case 'team':
       teams.set(e.team.id, e.team);
       renderOffice();
+      refreshSecurity(e.team.id);
       refreshBoardTools(e.team.id);
       if (selected) {
         renderHead();
         renderTrust();
         renderRules();
       }
+      break;
+    case 'security_error':
+    case 'security_ok':
+      onSecurityEvent(e);
       break;
     case 'revert_result':
       onRevertResult(e);
@@ -266,6 +274,7 @@ function onEvent(e) {
     case 'status':
       statuses[e.agentId] = { status: e.status, detail: e.detail };
       updateStation(e.agentId);
+      if (agents.get(e.agentId)?.security) refreshSecurity(agents.get(e.agentId).teamId);
       visitStatus(e.agentId, e.status);
       if (selected === e.agentId) renderComposer();
       if (hoverId === e.agentId) renderHover();
@@ -333,10 +342,10 @@ function bubbleContent(status) {
 
 function makeStation(a) {
   const el = document.createElement('button');
-  el.className = 'station' + (a.isOrchestrator ? ' boss' : '');
+  el.className = 'station' + (a.isOrchestrator ? ' boss' : '') + (a.security ? ` sec sec-${a.security}` : '');
   el.dataset.id = a.id;
   el.dataset.name = a.name;
-  el.innerHTML = `${stationSVG(a.name, a.isOrchestrator)}<span class="bubble"></span><span class="plaque"><b></b><small></small></span>`;
+  el.innerHTML = `${stationSVG(a.name, a.isOrchestrator, a.security)}<span class="bubble"></span><span class="plaque"><b></b><small></small></span>`;
   // Clicking the laptop shows the files they've changed; anywhere else opens the chat.
   el.addEventListener('click', (e) => openChat(a.id, e.target.closest('.laptop') && !a.isOrchestrator ? 'work' : 'chat'));
   el.addEventListener('pointerenter', () => showHover(a.id));
@@ -422,7 +431,7 @@ function updateStation(id) {
   const el = document.querySelector(`.station[data-id="${id}"]`);
   if (!a || !el) return;
   if (el.dataset.name !== a.name) {
-    el.querySelector('.char').outerHTML = stationSVG(a.name, a.isOrchestrator);
+    el.querySelector('.char').outerHTML = stationSVG(a.name, a.isOrchestrator, a.security);
     el.dataset.name = a.name;
   }
   const status = statuses[id]?.status ?? 'idle';
@@ -464,7 +473,15 @@ function renderOffice() {
     const row = room.querySelector('.team');
     const front = room.querySelector('.front');
     const members = [...agents.values()].filter((a) => a.teamId === t.id);
-    const workers = members.filter((a) => !a.isOrchestrator).sort((x, y) => x.createdAt - y.createdAt);
+    const workers = members.filter((a) => !a.isOrchestrator && !a.security).sort((x, y) => x.createdAt - y.createdAt);
+    // The security duo sits apart: the attacker in the left corner, the defender in the right.
+    for (const a of members.filter((x) => x.security)) {
+      const corner = room.querySelector(`.sec-corner.sec-${a.security}`);
+      if (!corner.querySelector(`[data-id="${a.id}"]`)) corner.prepend(makeStation(a));
+    }
+    // An office still running the older server can't hire them yet.
+    room.querySelector('.sec-btn').hidden = !caps.has('security');
+    renderArena(room, t);
     for (const a of workers) {
       if (!row.querySelector(`[data-id="${a.id}"]`)) row.appendChild(makeStation(a));
     }
@@ -771,7 +788,7 @@ function renderStreaming() {
 function renderHead() {
   const a = agents.get(selected);
   if (!a) return;
-  $('p-portrait').innerHTML = portraitSVG(a.name, a.isOrchestrator);
+  $('p-portrait').innerHTML = portraitSVG(a.name, a.isOrchestrator, a.security);
   $('p-name').textContent = a.name;
   $('p-role').textContent = a.role;
   $('p-team').textContent = teams.get(a.teamId)?.name ?? '';
@@ -831,7 +848,9 @@ function renderTrust() {
   }
   $('p-trust-label').textContent = 'Work without asking me';
   $('p-trust-note').textContent = caps.has('trust')
-    ? `${a.name} still asks before system commands like sudo, and before editing files outside the projects folder.`
+    ? a.security
+      ? `${a.name} still asks before anything that could lock you out of the server, take it down or flood it: firewall and SSH settings, stopping services, users, package removals${a.security === 'red' ? ', and any scan aimed at another host' : ''}.`
+      : `${a.name} still asks before system commands like sudo, and before editing files outside the projects folder.`
     : `Until the office is restarted this only works while this page is open, and ${a.name} still asks before system commands and edits outside its own folder.`;
 }
 
@@ -1006,10 +1025,21 @@ let cameraRestored = initWorld({
   onSafe: (teamId) => openSafe(teamId),
   onRun: (teamId) => sendWS({ type: 'run_toggle', teamId }),
   onRunLog: (teamId, service) => openRunLog(teamId, service),
+  onSecurity: (teamId) => openSecurity(teamId),
   onReset: (teamId) => sendWS({ type: 'reset_team', teamId }),
   onDelete: (teamId) => sendWS({ type: 'delete_team', teamId }),
 });
 initSafe({ send: sendWS, getTeam: (id) => teams.get(id) });
+initSecurity({
+  send: sendWS,
+  getTeam: (id) => teams.get(id),
+  getDuo: (teamId) => {
+    const m = [...agents.values()].filter((a) => a.teamId === teamId);
+    return { red: m.find((a) => a.security === 'red'), blue: m.find((a) => a.security === 'blue') };
+  },
+  isBusy: (id) => (statuses[id]?.status ?? 'idle') !== 'idle' && statuses[id]?.status !== 'error',
+  onChat: (id) => openChat(id),
+});
 initRun({ send: sendWS, getTeam: (id) => teams.get(id), getRun: (id) => runs.get(id) });
 initBoard({
   getTeam: (id) => teams.get(id),

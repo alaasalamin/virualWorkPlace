@@ -9,7 +9,8 @@ import {
 import type { ModelKey } from './store.ts';
 import { catalog, ensureOfficePlugin, resolveSkills } from './skills.ts';
 import { approveWaiting, decide, onApprovalChange, pendingApprovals } from './approvals.ts';
-import { cardTitle, createTask, onRuntimeEvent, resetTeamMemory, resumeInterrupted, revertTask, scrubHistory, send, stop, triageTask } from './runtime.ts';
+import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, revertTask, scrubHistory, send, startRound, stop, triageTask } from './runtime.ts';
+import { validHost, validSsh } from './security.ts';
 import { diffBetween } from './snapshots.ts';
 import { changesFor, flushChanges, loadChanges } from './changes.ts';
 import { latestUsage, onUsage, refreshUsage, startUsagePolling, stopUsagePolling } from './usage.ts';
@@ -133,7 +134,7 @@ wss.on('connection', (ws) => {
       runs: allRuns(),
       previewPort: PREVIEW_PORT,
       // Tells the page which newer controls this server understands.
-      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring'],
+      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security'],
       skills: catalog().map(({ id, name, description, plugin }) => ({ id, name, description, plugin })),
     }),
   );
@@ -151,7 +152,8 @@ wss.on('connection', (ws) => {
         const a = getAgent(m.agentId);
         if (!text || !a) break;
         // Asking a worker directly puts a card on their team's board.
-        const card = a.isOrchestrator
+        // The security duo's work lives on their own scoreboard instead.
+        const card = a.isOrchestrator || a.security
           ? undefined
           : createTask({ teamId: a.teamId, kind: 'task', title: cardTitle(undefined, text), detail: text, assigneeId: a.id, createdBy: 'owner' });
         send(a.id, text, { kind: 'user' }, card).catch(() => {});
@@ -247,6 +249,30 @@ wss.on('connection', (ws) => {
           const t = updateTeam(team.id, { allowRules: (team.allowRules ?? []).filter((r) => r !== rule) });
           if (t) broadcast({ type: 'team', team: t });
         }
+        break;
+      }
+      // ---------- the VPS security duel ----------
+      case 'hire_security': {
+        const teamId = String(m.teamId);
+        const host = String(m.host ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/:].*$/, '');
+        const ssh = String(m.ssh ?? '').trim().replace(/^ssh\s+/, '');
+        const notes = String(m.notes ?? '').trim().slice(0, 600);
+        let error: string | null = null;
+        if (!m.authorised) error = 'Tick the box to confirm this is your server and you allow the test.';
+        else if (!validHost(host)) error = "Enter the server's address as a host name or IP, like example.com or 203.0.113.7.";
+        else if (!validSsh(ssh)) error = 'The SSH login should look like user@host, or an alias from your ~/.ssh/config.';
+        else error = hireSecurity(teamId, { host, ssh, notes });
+        ws.send(JSON.stringify(error ? { type: 'security_error', teamId, error } : { type: 'security_ok', teamId }));
+        break;
+      }
+      case 'security_round': {
+        const teamId = String(m.teamId);
+        const error = getTeam(teamId) ? startRound(teamId) : 'That team is gone.';
+        if (error) ws.send(JSON.stringify({ type: 'security_error', teamId, error }));
+        break;
+      }
+      case 'fire_security': {
+        if (getTeam(String(m.teamId))) fireSecurity(String(m.teamId));
         break;
       }
       case 'resume_tasks': {

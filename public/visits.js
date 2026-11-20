@@ -91,7 +91,7 @@ async function visit({ fromId, toId, mode, text }) {
   const walker = document.createElement('div');
   walker.className = 'walker';
   walker.style.width = `${width}px`;
-  walker.innerHTML = walkerSVG(who.name, who.isOrchestrator);
+  walker.innerHTML = walkerSVG(who.name, who.isOrchestrator, who.security);
   floor.appendChild(walker);
 
   const start = { x: s.x + s.w / 2 - width / 2, y: s.y + s.h * 0.05 };

@@ -33,7 +33,37 @@ export type Team = {
   allowRules?: string[];
   // The orchestrator may hire, pick models and skills, and let go of its own hires without asking the owner.
   freeHiring?: boolean;
+  // The team's VPS security duel: an attacker and a defender testing and hardening the owner's server.
+  security?: Security;
   createdAt: number;
+};
+
+export type SecuritySide = 'red' | 'blue';
+export type Severity = 'critical' | 'high' | 'medium' | 'low';
+// open: the attacker found it. fixed: the defender says it's closed. verified: the attacker retested and agrees.
+export type Finding = {
+  id: string;
+  title: string;
+  severity: Severity;
+  detail: string;
+  fix?: string;
+  status: 'open' | 'fixed' | 'verified';
+  round: number;
+  createdAt: number;
+  updatedAt: number;
+};
+export type Security = {
+  // The server under test, and how the defender logs in to it (an ssh alias or user@host; keys only).
+  host: string;
+  ssh: string;
+  notes: string;
+  round: number;
+  // What the duo is doing right now; unset between rounds.
+  phase?: 'attack' | 'defend' | 'retest';
+  score: { red: number; blue: number };
+  findings: Finding[];
+  // Protections the defender added before anyone found a hole there.
+  hardening: { title: string; detail: string; at: number }[];
 };
 
 export type Agent = {
@@ -57,6 +87,8 @@ export type Agent = {
   trusted?: boolean;
   // Hired by the orchestrator on its own say; it may also let them go on its own.
   autoHired?: boolean;
+  // Set on the two security agents: red attacks the team's server, blue defends it.
+  security?: SecuritySide;
   skills: string[];
   // The handoff note the agent wrote before its last memory reset; given back when a fresh session starts.
   notes?: string;
@@ -150,6 +182,8 @@ export function load() {
       t.interrupted = true;
     }
   }
+  // A round that was running when the app stopped is over.
+  for (const t of state.teams) if (t.security) delete t.security.phase;
   for (const a of state.agents) {
     a.skills ??= [];
     // "Always allow Bash" used to cover every command; now each kind of command is its own rule.
@@ -220,7 +254,7 @@ export function removeTeam(id: string) {
   save();
 }
 
-export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring'>>) {
+export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring' | 'security'>>) {
   const t = state.teams.find((x) => x.id === id);
   if (!t) return;
   Object.assign(t, patch);
@@ -258,7 +292,7 @@ export function slugify(s: string) {
 }
 
 export function addAgent(
-  a: Pick<Agent, 'teamId' | 'name' | 'role' | 'personality' | 'model' | 'project' | 'isOrchestrator'> & { skills?: string[] },
+  a: Pick<Agent, 'teamId' | 'name' | 'role' | 'personality' | 'model' | 'project' | 'isOrchestrator'> & { skills?: string[]; security?: SecuritySide },
 ) {
   const project = a.project ? slugify(a.project) : null;
   const cwd = project ? join(PROJECTS_DIR, project) : HQ_DIR;
@@ -379,6 +413,12 @@ export function rewriteTeamText(teamId: string, fn: (text: string) => string) {
     for (const f of ['title', 'detail', 'result'] as const) {
       const v = t[f];
       if (typeof v === 'string' && fn(v) !== v) (t[f] = fn(v)), (changed = true);
+    }
+  }
+  for (const f of state.teams.find((x) => x.id === teamId)?.security?.findings ?? []) {
+    for (const k of ['title', 'detail', 'fix'] as const) {
+      const v = f[k];
+      if (typeof v === 'string' && fn(v) !== v) (f[k] = fn(v)), (changed = true);
     }
   }
   for (const v of state.visions.filter((x) => x.teamId === teamId)) {

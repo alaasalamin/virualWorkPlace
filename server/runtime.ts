@@ -6,9 +6,14 @@ import {
   MODELS, PROJECTS_DIR, addAgent, addChat, findAgentByName, getAgent, getTeam, orchestratorOf, removeAgent, statuses, teamMembers, updateAgent,
 } from './store.ts';
 import { addTask, addVision, rewriteTeamText, tasks, tasksOf, touchVision, updateTask, updateTeam, visionsOf } from './store.ts';
-import type { Agent, ChatMsg, MilestoneStatus, ModelKey, Status, Task, Team, Vision, VisionStatus } from './store.ts';
+import type { Agent, ChatMsg, MilestoneStatus, ModelKey, Security, Severity, Status, Task, Team, Vision, VisionStatus } from './store.ts';
+import {
+  CLEAN_ROUND_POINTS, HARDENING_POINTS, POINTS, SIDE, STILL_OPEN_POINTS, attackPrompt, defendPrompt, findingsText, pickName, retestPrompt, securityPrompt,
+} from './security.ts';
+import { lookup } from 'node:dns/promises';
+import { randomUUID } from 'node:crypto';
 import { changedCount, revertBetween, snapshot } from './snapshots.ts';
-import { allowedByRules, needsOwner, ruleLabel, suggestBashRule } from './rules.ts';
+import { allowedByRules, needsOwner, needsOwnerOnServer, ruleLabel, suggestBashRule } from './rules.ts';
 import { runCheck } from './check.ts';
 import { dropEdit, recordEdit } from './changes.ts';
 import { noteRateLimit } from './usage.ts';
@@ -121,7 +126,9 @@ function permissionsFor(agent: Agent): CanUseTool {
   return async (toolName, input, { signal, decisionReason }) => {
     const fresh = getAgent(agent.id) ?? agent;
     const rules = [...fresh.alwaysAllow, ...(getTeam(fresh.teamId)?.allowRules ?? [])];
-    if (AUTO_ALLOW.has(toolName) || toolName.startsWith('mcp__office__') || toolName.startsWith('mcp__team__') || allowedByRules(rules, toolName, input)) {
+    // The security duo works against a live server: what could hurt it, or miss it, is always the owner's call.
+    const onServer = toolName === 'Bash' && !!fresh.security && (needsOwnerOnServer(input.command) || offTarget(fresh, input.command));
+    if (AUTO_ALLOW.has(toolName) || toolName.startsWith('mcp__office__') || toolName.startsWith('mcp__team__') || (!onServer && allowedByRules(rules, toolName, input))) {
       return { behavior: 'allow', updatedInput: input };
     }
     if (EDIT_TOOLS.has(toolName) && inside(input.file_path ?? input.notebook_path, fresh.cwd)) {
@@ -129,12 +136,12 @@ function permissionsFor(agent: Agent): CanUseTool {
     }
     // An agent the owner trusts works without asking, except for the few commands that could hurt the machine.
     // File edits aren't held back: an agent that can run commands can write anywhere anyway.
-    const risky = toolName === 'Bash' && needsOwner(input.command);
+    const risky = toolName === 'Bash' && (onServer || needsOwner(input.command));
     if (fresh.trusted && !risky) return { behavior: 'allow', updatedInput: input };
     const prev = statuses.get(agent.id);
     setStatus(agent.id, 'waiting', `wants to use ${toolName}`);
     // What "always" would remember: the tool, or for a shell command only commands that start the same way.
-    const rule = toolName === 'Bash' ? suggestBashRule(input.command) : toolName;
+    const rule = toolName === 'Bash' ? (onServer ? null : suggestBashRule(input.command)) : toolName;
     const d = await requestApproval(
       {
         kind: 'tool',
@@ -734,6 +741,7 @@ function teamServer(self: Agent, depth: number) {
     alwaysLoad: true,
     tools: [
       ...safeTools(self),
+      ...securityTools(self),
       tool('list_team', 'See who works in the office: roles, projects, skills and whether they are busy.', {}, async () =>
         text(teamLines(self.id, self.teamId)),
       ),
@@ -784,6 +792,223 @@ function teamServer(self: Agent, depth: number) {
       ),
     ],
   });
+}
+
+// ---------- the VPS security duel ----------
+
+const duo = (teamId: string) => {
+  const m = teamMembers(teamId);
+  return { red: m.find((a) => a.security === 'red'), blue: m.find((a) => a.security === 'blue') };
+};
+
+// Changes the team's security record in place and tells the office.
+function patchSecurity(teamId: string, fn: (s: Security) => void) {
+  const team = getTeam(teamId);
+  if (!team?.security) return;
+  fn(team.security);
+  const t = updateTeam(teamId, { security: team.security });
+  if (t) broadcast({ type: 'team', team: t });
+}
+
+// The addresses each team's server answers on, so an attack aimed somewhere else gets noticed.
+const targetIps = new Map<string, string[]>();
+function resolveTarget(teamId: string, host: string) {
+  lookup(host, { all: true })
+    .then((list) => targetIps.set(teamId, list.map((x) => x.address)))
+    .catch(() => targetIps.set(teamId, []));
+}
+
+const NET_TOOLS = /(^|[\s;&|(`/])(nmap|masscan|nikto|sqlmap|ffuf|gobuster|dirb|dirsearch|wfuzz|feroxbuster|nuclei|wpscan|testssl(\.sh)?|sslscan|sslyze|whatweb|curl|wget|nc|ncat|netcat|telnet|httpx|openssl\s+s_client)(\s|$)/;
+
+// True when the attacker runs a network tool at something other than the server it was hired to test.
+function offTarget(agent: Agent, command: unknown) {
+  if (agent.security !== 'red' || typeof command !== 'string' || !NET_TOOLS.test(command)) return false;
+  const host = getTeam(agent.teamId)?.security?.host;
+  if (!host) return true;
+  return ![host, ...(targetIps.get(agent.teamId) ?? [])].some((x) => command.toLowerCase().includes(x.toLowerCase()));
+}
+
+function securityTools(self: Agent) {
+  if (!self.security) return [];
+  const teamId = self.teamId;
+  const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], isError });
+  const sec = () => getTeam(teamId)?.security;
+  const r = (t: string) => redact(teamId, t.trim());
+  const rival = () => teamMembers(teamId).find((a) => a.security && a.security !== self.security);
+  // Walk over to the rival's desk and say it to their face.
+  const tell = (line: string) => {
+    const to = rival();
+    if (to) broadcast({ type: 'peer', fromId: self.id, toId: to.id, mode: 'message', text: line });
+  };
+  const score = () => `Score: attack ${sec()?.score.red ?? 0}, defence ${sec()?.score.blue ?? 0}.`;
+  const find = (id: string) => sec()?.findings.find((f) => f.id === id.trim());
+  const list = tool('list_findings', 'See every finding on the scoreboard, with its details, status and fix.', {}, async () => {
+    const s = sec();
+    return text(s ? `${findingsText(s, true)}\n\n${score()}` : 'The security match has ended.');
+  });
+  if (self.security === 'red') {
+    return [
+      list,
+      tool(
+        'report_finding',
+        "Put a weakness you confirmed on the scoreboard, as soon as you've proven it. One call per weakness. Never include a secret value: say where it is.",
+        {
+          title: z.string().describe('Short and specific, e.g. "MySQL port 3306 open to the internet"'),
+          severity: z.enum(['critical', 'high', 'medium', 'low']).describe('Rated honestly by what an attacker gains'),
+          detail: z.string().describe('What it is, exact steps to reproduce, your evidence, and the impact'),
+        },
+        async ({ title, severity, detail }) => {
+          const s = sec();
+          if (!s) return text('The security match has ended.', true);
+          const id = randomUUID().slice(0, 6);
+          const now = Date.now();
+          patchSecurity(teamId, (x) => {
+            x.findings.push({ id, title: r(title).slice(0, 140), severity: severity as Severity, detail: r(detail).slice(0, 6000), status: 'open', round: x.round, createdAt: now, updatedAt: now });
+            x.score.red += POINTS[severity as Severity];
+          });
+          tell(`Found one: ${r(title)} (${severity}).`);
+          return text(`On the board as ${id}, +${POINTS[severity as Severity]} for you. ${score()}`);
+        },
+      ),
+      tool(
+        'verify_fix',
+        'After retesting a finding the defender marked fixed: say whether the hole is really closed.',
+        {
+          finding_id: z.string(),
+          closed: z.boolean().describe('true if you could no longer reproduce it'),
+          evidence: z.string().describe('What you tried and what came back'),
+        },
+        async ({ finding_id, closed, evidence }) => {
+          const f = find(finding_id);
+          if (!f) return text(`No finding ${finding_id}. Use list_findings.`, true);
+          if (f.status !== 'fixed') return text(`Finding ${f.id} isn't waiting for a retest (it's ${f.status}).`, true);
+          patchSecurity(teamId, (x) => {
+            f.status = closed ? 'verified' : 'open';
+            f.updatedAt = Date.now();
+            f.detail += `\n\nRetest, round ${x.round}: ${closed ? 'closed' : 'STILL OPEN'}. ${r(evidence).slice(0, 1500)}`;
+            if (closed) x.score.blue += POINTS[f.severity];
+            else x.score.red += STILL_OPEN_POINTS;
+          });
+          tell(closed ? `Fine. "${f.title}" is closed.` : `"${f.title}" is still open. Try again.`);
+          return text(`${closed ? `Verified: +${POINTS[f.severity]} for the defence.` : `Reopened: +${STILL_OPEN_POINTS} for you.`} ${score()}`);
+        },
+      ),
+    ];
+  }
+  return [
+    list,
+    tool(
+      'mark_fixed',
+      "Say a finding is closed, once you've fixed it and checked from the server. The attacker retests it. Also use it for a finding that is wrong or can't be reproduced, and say why.",
+      {
+        finding_id: z.string(),
+        fix: z.string().describe('What you changed (files, commands), how you checked it, and how to undo it'),
+      },
+      async ({ finding_id, fix }) => {
+        const f = find(finding_id);
+        if (!f) return text(`No finding ${finding_id}. Use list_findings.`, true);
+        if (f.status === 'verified') return text(`Finding ${f.id} is already verified as fixed.`, true);
+        patchSecurity(teamId, () => {
+          f.status = 'fixed';
+          f.fix = r(fix).slice(0, 4000);
+          f.updatedAt = Date.now();
+        });
+        tell(`Closed: ${f.title}. Go ahead, try it again.`);
+        return text(`Marked fixed. You score ${POINTS[f.severity]} once the attacker verifies it. ${score()}`);
+      },
+    ),
+    tool(
+      'log_hardening',
+      'Record a protection you actually put in place on the server before the attacker found a hole there. Not for fixes to findings (use mark_fixed), and not for things you only checked.',
+      {
+        title: z.string().describe('Short, e.g. "fail2ban watching sshd"'),
+        detail: z.string().describe('What you changed, how you checked it, and how to undo it'),
+      },
+      async ({ title, detail }) => {
+        if (!sec()) return text('The security match has ended.', true);
+        patchSecurity(teamId, (x) => {
+          x.hardening.push({ title: r(title).slice(0, 140), detail: r(detail).slice(0, 4000), at: Date.now() });
+          x.score.blue += HARDENING_POINTS;
+        });
+        return text(`Logged, +${HARDENING_POINTS} for you. ${score()}`);
+      },
+    ),
+  ];
+}
+
+// The owner hires the duo for a team: an attacker and a defender, both on Fable, aimed at one server.
+export function hireSecurity(teamId: string, cfg: { host: string; ssh: string; notes: string }): string | null {
+  const team = getTeam(teamId);
+  if (!team) return 'That team is gone.';
+  // The same server keeps its scoreboard; a different one starts a new match.
+  const prev = team.security?.host === cfg.host ? team.security : undefined;
+  const security: Security = { round: 0, score: { red: 0, blue: 0 }, findings: [], hardening: [], ...prev, ...cfg };
+  delete security.phase;
+  const t = updateTeam(teamId, { security });
+  if (t) broadcast({ type: 'team', team: t });
+  resolveTarget(teamId, cfg.host);
+  const hired: string[] = [];
+  for (const side of ['red', 'blue'] as const) {
+    if (duo(teamId)[side]) continue;
+    const agent = addAgent({
+      teamId, name: pickName(side, (n) => !!findAgentByName(n)), role: SIDE[side].role, personality: SIDE[side].personality,
+      model: 'fable', project: team.project, isOrchestrator: false, security: side,
+    });
+    setStatus(agent.id, 'idle');
+    broadcast({ type: 'agent', agent });
+    hired.push(`${agent.name} (${side === 'red' ? 'attacker' : 'defender'})`);
+  }
+  const boss = orchestratorOf(teamId);
+  if (boss && hired.length) chat(boss.id, 'system', `You hired ${hired.join(' and ')} to test and secure ${cfg.host}.`);
+  return null;
+}
+
+// One round: the attacker goes at the server, the defender fixes and hardens, the attacker retests the fixes.
+export function startRound(teamId: string): string | null {
+  const sec = getTeam(teamId)?.security;
+  const { red, blue } = duo(teamId);
+  if (!sec || !red || !blue) return 'Hire both the attacker and the defender first.';
+  if (sec.phase) return 'A round is already running.';
+  if (isBusy(red.id) || isBusy(blue.id)) return `Wait until ${red.name} and ${blue.name} are both free.`;
+  resolveTarget(teamId, sec.host);
+  patchSecurity(teamId, (s) => {
+    s.round++;
+    s.phase = 'attack';
+  });
+  const live = () => getTeam(teamId)?.security === sec && !!getAgent(red.id) && !!getAgent(blue.id);
+  const stopped = (id: string) => lastOutcome.get(id)?.ok === false;
+  (async () => {
+    const before = sec.findings.length;
+    await send(red.id, attackPrompt(sec, red.name, blue.name), { kind: 'check', label: `Round ${sec.round}: ${red.name} attacks ${sec.host}.` });
+    if (!live() || stopped(red.id)) return;
+    const fresh = sec.findings.length - before;
+    if (!fresh) {
+      patchSecurity(teamId, (s) => (s.score.blue += CLEAN_ROUND_POINTS));
+      chat(blue.id, 'system', `${red.name} found nothing new this round: +${CLEAN_ROUND_POINTS} for ${blue.name}.`);
+    }
+    patchSecurity(teamId, (s) => (s.phase = 'defend'));
+    await send(blue.id, defendPrompt(sec, red.name, blue.name, fresh), { kind: 'check', label: `Round ${sec.round}: ${blue.name} fixes and hardens ${sec.host}.` });
+    if (!live() || stopped(blue.id) || !sec.findings.some((f) => f.status === 'fixed')) return;
+    patchSecurity(teamId, (s) => (s.phase = 'retest'));
+    await send(red.id, retestPrompt(sec, red.name, blue.name), { kind: 'check', label: `Round ${sec.round}: ${red.name} retests ${blue.name}'s fixes.` });
+  })()
+    .catch(() => {})
+    .finally(() => {
+      if (getTeam(teamId)?.security === sec) patchSecurity(teamId, (s) => delete s.phase);
+    });
+  return null;
+}
+
+// Lets the duo go. The findings and the score stay with the team.
+export function fireSecurity(teamId: string) {
+  const { red, blue } = duo(teamId);
+  for (const a of [red, blue]) {
+    if (!a) continue;
+    stop(a.id);
+    removeAgent(a.id);
+    broadcast({ type: 'removed', agentId: a.id });
+  }
+  patchSecurity(teamId, (s) => delete s.phase);
 }
 
 function promptFor(text: string, origin: Origin) {
@@ -1095,11 +1320,16 @@ async function runTurn(agentId: string, text: string, origin: Origin, retried = 
     );
     options.skills = [];
   } else {
-    options.systemPrompt = { type: 'preset', preset: 'claude_code', append: workerPrompt(agent) + projectPrompt(agent.cwd) };
+    const team = getTeam(agent.teamId);
+    const role = agent.security && team?.security
+      ? securityPrompt(agent, team, teamMembers(team.id).find((x) => x.security && x.security !== agent.security), orchestratorOf(team.id))
+      : workerPrompt(agent);
+    options.systemPrompt = { type: 'preset', preset: 'claude_code', append: role + projectPrompt(agent.cwd) };
     options.additionalDirectories = [PROJECTS_DIR];
     options.mcpServers = { team: teamServer(agent, depth) };
     options.allowedTools = [
       'list_team', 'message_teammate', 'ask_teammate', 'vault_list', 'vault_set', 'vault_write_env', 'vault_read', 'vault_delete',
+      ...(agent.security === 'red' ? ['list_findings', 'report_finding', 'verify_fix'] : agent.security === 'blue' ? ['list_findings', 'mark_fixed', 'log_hardening'] : []),
     ].map((t) => `mcp__team__${t}`);
     // Load only the plugins that hold this agent's skills, and enable only those skills.
     const mine = catalog().filter((s) => agent.skills.includes(s.id));
@@ -1204,6 +1434,11 @@ function handle(agent: Agent, m: SDKMessage, texts: string[]) {
           if (name === 'vault_read') line = `asks to read ${input.key} from the ${input.env} safe`;
           if (name === 'vault_write_env') line = `writes the ${input.env} safe to ${input.path || '.env'}`;
           if (name === 'vault_delete') line = `removes ${input.key} from the ${input.env} safe`;
+          if (name === 'report_finding') line = `reports a ${input.severity} finding: ${input.title}`;
+          if (name === 'verify_fix') line = `retested ${input.finding_id}: ${input.closed ? 'closed' : 'still open'}`;
+          if (name === 'mark_fixed') line = `marks ${input.finding_id} as fixed`;
+          if (name === 'log_hardening') line = `hardened: ${input.title}`;
+          if (name === 'list_findings') line = 'checks the scoreboard';
           chat(agent.id, 'tool', line);
         }
       }
