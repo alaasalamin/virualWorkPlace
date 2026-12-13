@@ -13,6 +13,8 @@ export type SkillInfo = {
 
 // Drop a skill folder (containing SKILL.md) in here to give it to the office.
 export const OFFICE_SKILLS = join(ROOT, 'skills');
+// Giving a worker this skill also turns on Claude in Chrome's tools for them (see runTurn).
+export const CHROME_SKILL = 'office:chrome-browser';
 const INSTALLED = join(homedir(), '.claude', 'plugins', 'installed_plugins.json');
 
 export function ensureOfficePlugin() {

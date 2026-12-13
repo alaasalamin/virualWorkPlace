@@ -42,6 +42,14 @@ The attacker may only test that one server, and neither may flood it, delete dat
 that touch the firewall, SSH settings, services, users or packages, and scans aimed at any other host, ask
 you every time, even with "Work without asking me" ticked. Only point it at a server you own or rent.
 
+Give a worker the `chrome-browser` skill (in their chat panel, or when the orchestrator hires them) and they
+can use your real Chrome through the Claude in Chrome extension: open tabs, click, type, read pages and the
+console, take screenshots. It needs Chrome running with the extension signed in. Each Chrome action shows an
+approval memo ("Always allow" remembers one kind of action, such as navigate), and Chrome asks you once per
+site. A worker with "Work without asking me" ticked skips the memos, so tick it with care for someone who has
+this skill: they act with your sign-ins. Workers without the skill have no Chrome tools, and the security duo
+never gets them.
+
 Each team has a safe (bottom-left of its office) for environment variables per
 environment (local, prod, …). It's encrypted with AES-256-GCM in `data/vaults/`, with
 the key in your macOS Keychain under "agent-office-vault". Team members can list keys,

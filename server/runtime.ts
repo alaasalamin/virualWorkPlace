@@ -22,7 +22,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { realPath } from './paths.ts';
 import { requestApproval } from './approvals.ts';
-import { catalog, projectInstructions, projectSkills, resolveSkills } from './skills.ts';
+import { CHROME_SKILL, catalog, projectInstructions, projectSkills, resolveSkills } from './skills.ts';
 
 export type ServerEvent =
   | { type: 'agent'; agent: Agent }
@@ -106,6 +106,7 @@ export function redact(teamId: string, text: string) {
 // ---------- permissions ----------
 
 const AUTO_ALLOW = new Set(['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'WebSearch', 'WebFetch', 'NotebookRead', 'Skill']);
+const CHROME_TOOLS = 'mcp__claude-in-chrome__';
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 function inside(path: unknown, dir: string) {
@@ -147,7 +148,7 @@ function permissionsFor(agent: Agent): CanUseTool {
         kind: 'tool',
         agentId: agent.id,
         toolName,
-        title: `${fresh.name} wants to use ${toolName}`,
+        title: `${fresh.name} wants to use ${toolName.startsWith(CHROME_TOOLS) ? `Chrome (${toolName.slice(CHROME_TOOLS.length)})` : toolName}`,
         detail: summarize(toolName, input) + (decisionReason ? `\n\nWhy: ${decisionReason}` : ''),
         data: { rule, ruleLabel: rule ? ruleLabel(rule) : null, risky },
       },
@@ -1332,7 +1333,11 @@ async function runTurn(agentId: string, text: string, origin: Origin, retried = 
       ...(agent.security === 'red' ? ['list_findings', 'report_finding', 'verify_fix'] : agent.security === 'blue' ? ['list_findings', 'mark_fixed', 'log_hardening'] : []),
     ].map((t) => `mcp__team__${t}`);
     // Load only the plugins that hold this agent's skills, and enable only those skills.
-    const mine = catalog().filter((s) => agent.skills.includes(s.id));
+    // The Chrome skill brings Claude in Chrome's tools, which act in the owner's signed-in browser. The
+    // security duo never gets them: its work is aimed at one server, and nothing here checks where a tab goes.
+    const chrome = !agent.security && agent.skills.includes(CHROME_SKILL);
+    if (chrome) options.extraArgs = { chrome: null };
+    const mine = catalog().filter((s) => agent.skills.includes(s.id) && (chrome || s.id !== CHROME_SKILL));
     options.plugins = [...new Set(mine.map((s) => s.pluginPath))].map((path) => ({ type: 'local' as const, path }));
     options.skills = mine.map((s) => s.id);
     // Plus the project's own skills, which every worker on the project gets.
