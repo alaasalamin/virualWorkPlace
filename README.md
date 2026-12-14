@@ -10,6 +10,12 @@ Max login.
 Drag or scroll to move around the map, and ctrl+scroll or the +/− buttons to zoom.
 Click an empty lot to build a new team, or click a team's sign to rename it.
 
+Each office has a power switch above its top-left corner, and starts switched off. While it's off the
+room is dark and nobody on the team runs, the orchestrator included: no Claude sessions start, chat is
+closed and the play button won't start anything. Switching an office off stops everyone mid-task and
+whatever the play button started; cards that were cut short, or added while it was off, wait on the board
+under "Resume interrupted tasks" for when it's back on.
+
 Each building has a whiteboard: click it for the team's task board, which fills in on
 its own as work is assigned, reviewed and finished. Stopped tasks can be retried.
 Cards show how many files a task changed: click that for the full diff, including what shell

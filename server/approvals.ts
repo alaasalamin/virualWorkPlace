@@ -48,6 +48,13 @@ export function approveWaiting(agentId: string) {
   }
 }
 
+// Withdraws everything these agents are waiting on, e.g. when their office is switched off.
+export function cancelApprovals(agentIds: string[], note: string) {
+  for (const p of [...pending.values()]) {
+    if (agentIds.includes(p.approval.agentId)) p.resolve({ approved: false, note });
+  }
+}
+
 export function decide(id: string, d: Decision) {
   pending.get(id)?.resolve(d);
 }

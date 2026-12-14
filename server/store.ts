@@ -35,6 +35,8 @@ export type Team = {
   freeHiring?: boolean;
   // The team's VPS security duel: an attacker and a defender testing and hardening the owner's server.
   security?: Security;
+  // The office's power switch. Off (the default) means nobody on the team runs: no Claude sessions, no processes.
+  on?: boolean;
   createdAt: number;
 };
 
@@ -254,7 +256,7 @@ export function removeTeam(id: string) {
   save();
 }
 
-export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring' | 'security'>>) {
+export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring' | 'security' | 'on'>>) {
   const t = state.teams.find((x) => x.id === id);
   if (!t) return;
   Object.assign(t, patch);
@@ -282,6 +284,8 @@ export const findAgentByName = (name: string) =>
   state.agents.find((a) => a.name.toLowerCase() === name.trim().toLowerCase());
 export const teams = () => state.teams;
 export const getTeam = (id: string) => state.teams.find((t) => t.id === id);
+// Whether the team's office is switched on. Teams start off, and so do teams from before the switch existed.
+export const isOn = (teamId: string) => !!getTeam(teamId)?.on;
 export const teamAt = (col: number, row: number) => state.teams.find((t) => t.col === col && t.row === row);
 export const teamMembers = (teamId: string) => state.agents.filter((a) => a.teamId === teamId);
 export const orchestratorOf = (teamId: string) => state.agents.find((a) => a.teamId === teamId && a.isOrchestrator)!;

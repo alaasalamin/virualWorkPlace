@@ -1374,3 +1374,67 @@ select.chip { font: inherit; font-size: 12.5px; color: inherit; cursor: pointer;
 }
 .sec-dialog { height: fit-content; max-height: calc(100% - 32px); }
 .sec-body { flex: 1; min-height: 0; }
+
+/* ---------- the office's power switch ---------- */
+
+.power {
+  position: absolute;
+  left: 40px;
+  top: -64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px 6px 8px;
+  font: 600 16px/1.2 var(--display);
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 4px 0 var(--ink);
+  cursor: pointer;
+}
+.power[hidden] { display: none; }
+.power:hover { background: #fff; }
+.power:active { translate: 0 2px; box-shadow: 0 2px 0 var(--ink); }
+.power-track {
+  position: relative;
+  width: 52px;
+  height: 28px;
+  background: #C9D3DE;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  transition: background .15s;
+}
+.power-track i {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 18px;
+  height: 18px;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  transition: translate .15s;
+}
+.power[aria-checked="true"] .power-track { background: var(--go); }
+.power[aria-checked="true"] .power-track i { translate: 24px 0; }
+.power.armed { color: #fff; background: var(--stop); }
+
+/* Lights out: the room goes dark and still, and stays readable enough to click around in. */
+.room.off::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: rgba(22, 30, 48, .5);
+  border-radius: 17px;
+  pointer-events: none;
+}
+.room.off .window span { background: #2B3A52; }
+.room.off .tv-screen { background: #2B3A52; }
+.room.off .station, .room.off .station * { animation: none !important; }
+.room.off .station .bubble { display: none; }
+.run-btn:disabled { background: #C9D3DE; cursor: not-allowed; }
+.run-btn:disabled:hover { filter: none; }
+.run-btn:disabled:active { translate: none; box-shadow: 0 6px 0 var(--ink); }
+.composer textarea:disabled { background: #E4E9EF; color: var(--ink-soft); cursor: not-allowed; }
+.composer .btn:disabled { opacity: .5; cursor: not-allowed; }

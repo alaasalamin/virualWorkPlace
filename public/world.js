@@ -19,7 +19,7 @@ const minimap = $('minimap');
 
 const cam = { x: ROOM_W / 2, y: ROOM_H / 2, z: 0.6 };
 let teams = [];
-let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {} };
+let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {}, onPower: () => {}, isOn: () => true, hasPower: () => false, busyCount: () => 0 };
 let alertTeams = new Set();
 
 export const cellToWorld = (col, row) => ({ x: col * CELL_W, y: row * CELL_H });
@@ -219,6 +219,7 @@ function makeRoom(team) {
   el.className = 'room';
   el.dataset.team = team.id;
   el.innerHTML = `
+    <button class="power" role="switch" aria-checked="false" hidden><span class="power-track" aria-hidden="true"><i></i></span><b>Off</b></button>
     <div class="wall">
       <button class="sign" title="Rename team"></button>
       <div class="room-actions">
@@ -264,6 +265,27 @@ function makeRoom(team) {
         <div class="front"></div>
       </div>
     </div>`;
+  // The power switch. Switching off while people are mid-task asks first: a second click within 4 seconds does it.
+  const power = el.querySelector('.power');
+  let armed;
+  const disarm = () => {
+    clearTimeout(armed);
+    armed = undefined;
+    power.classList.remove('armed');
+    paintPower(el, team.id);
+  };
+  power.addEventListener('click', () => {
+    const on = handlers.isOn(team.id);
+    const busy = on ? handlers.busyCount(team.id) : 0;
+    if (busy && !armed) {
+      power.classList.add('armed');
+      power.querySelector('b').textContent = `Stop ${busy} at work?`;
+      armed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
+    handlers.onPower(team.id, !on);
+  });
   el.querySelector('.sign').addEventListener('click', () => handlers.onSign(team.id));
   el.querySelector('.whiteboard').addEventListener('click', () => handlers.onBoard(team.id));
   el.querySelector('.vision-bar').addEventListener('click', () => handlers.onBoard(team.id));
@@ -282,6 +304,19 @@ function makeRoom(team) {
   return el;
 }
 
+function paintPower(el, teamId) {
+  const on = handlers.isOn(teamId);
+  const power = el.querySelector('.power');
+  el.classList.toggle('off', !on);
+  power.hidden = !handlers.hasPower();
+  power.setAttribute('aria-checked', String(on));
+  if (power.classList.contains('armed')) return;
+  power.querySelector('b').textContent = on ? 'On' : 'Off';
+  power.title = on
+    ? 'Switch this office off: everyone stops, and the team uses no Claude sessions or processes'
+    : 'Switch this office on so the team can work';
+}
+
 export function renderRooms(list) {
   teams = list;
   const ids = new Set(list.map((t) => t.id));
@@ -297,6 +332,8 @@ export function renderRooms(list) {
     el.style.setProperty('--wall-trim', trim);
     el.querySelector('.sign').textContent = t.name;
     el.querySelector('.project-tag').textContent = `Project: ${t.project}`;
+    el.querySelector('.power').setAttribute('aria-label', `${t.name} power`);
+    paintPower(el, t.id);
   }
   renderLots();
   drawMinimap();
@@ -370,7 +407,8 @@ export function drawMinimap() {
 
   for (const t of teams) {
     const p = cellToWorld(t.col, t.row);
-    ctx.fillStyle = teamColors(t).wall;
+    // Offices that are switched off show dark.
+    ctx.fillStyle = handlers.isOn(t.id) ? teamColors(t).wall : '#8E9BAD';
     ctx.strokeStyle = '#1E2A3A';
     ctx.lineWidth = 2;
     ctx.fillRect(ox + p.x * s, oy + p.y * s, ROOM_W * s, ROOM_H * s);

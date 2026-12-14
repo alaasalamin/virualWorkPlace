@@ -4,12 +4,12 @@ import { join, extname, normalize, sep } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   ROOT, MODELS, load, flush, agents, chats, createTeam, findAgentByName, getAgent, removeAgent, statuses, teamAt, teams,
-  removeTeam, teamMembers, updateAgent, updateTeam,
+  removeTeam, isOn, teamMembers, updateAgent, updateTeam,
 } from './store.ts';
 import type { ModelKey } from './store.ts';
 import { catalog, ensureOfficePlugin, resolveSkills } from './skills.ts';
 import { approveWaiting, decide, onApprovalChange, pendingApprovals } from './approvals.ts';
-import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, revertTask, scrubHistory, send, startRound, stop, triageTask } from './runtime.ts';
+import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, revertTask, scrubHistory, send, setTeamPower, startRound, stop, triageTask } from './runtime.ts';
 import { validHost, validSsh } from './security.ts';
 import { diffBetween } from './snapshots.ts';
 import { changesFor, flushChanges, loadChanges } from './changes.ts';
@@ -134,7 +134,7 @@ wss.on('connection', (ws) => {
       runs: allRuns(),
       previewPort: PREVIEW_PORT,
       // Tells the page which newer controls this server understands.
-      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security'],
+      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security', 'power'],
       skills: catalog().map(({ id, name, description, plugin }) => ({ id, name, description, plugin })),
     }),
   );
@@ -150,7 +150,8 @@ wss.on('connection', (ws) => {
       case 'chat': {
         const text = String(m.text ?? '').trim();
         const a = getAgent(m.agentId);
-        if (!text || !a) break;
+        // Nobody answers in an office that's switched off.
+        if (!text || !a || !isOn(a.teamId)) break;
         // Asking a worker directly puts a card on their team's board.
         // The security duo's work lives on their own scoreboard instead.
         const card = a.isOrchestrator || a.security
@@ -173,6 +174,14 @@ wss.on('connection', (ws) => {
         removeTeam(teamId);
         retireVault(teamId);
         broadcast({ type: 'team_removed', teamId });
+        break;
+      }
+      case 'set_power': {
+        // The office's switch. Off stops everyone on the team and whatever the play button started.
+        const teamId = String(m.teamId);
+        if (!getTeam(teamId)) break;
+        setTeamPower(teamId, !!m.on);
+        if (!m.on) stopRun(teamId);
         break;
       }
       case 'reset_team': {
@@ -276,7 +285,7 @@ wss.on('connection', (ws) => {
         break;
       }
       case 'resume_tasks': {
-        if (getTeam(String(m.teamId))) resumeInterrupted(String(m.teamId));
+        if (isOn(String(m.teamId))) resumeInterrupted(String(m.teamId));
         break;
       }
       case 'revert_task': {
@@ -292,7 +301,8 @@ wss.on('connection', (ws) => {
       // ---------- the play button: run or stop the team's project ----------
       case 'run_toggle': {
         const teamId = String(m.teamId);
-        if (getTeam(teamId)) toggleRun(teamId);
+        // Stopping always works; starting needs the office switched on.
+        if (getTeam(teamId) && (isOn(teamId) || allRuns()[teamId]?.running)) toggleRun(teamId);
         break;
       }
       case 'run_check': {

@@ -3,7 +3,7 @@ import type { CanUseTool, Options, SDKMessage } from '@anthropic-ai/claude-agent
 import { z } from 'zod';
 import { resolve, sep } from 'node:path';
 import {
-  MODELS, PROJECTS_DIR, addAgent, addChat, findAgentByName, getAgent, getTeam, orchestratorOf, removeAgent, statuses, teamMembers, updateAgent,
+  MODELS, PROJECTS_DIR, addAgent, addChat, findAgentByName, getAgent, getTeam, isOn, orchestratorOf, removeAgent, statuses, teamMembers, updateAgent,
 } from './store.ts';
 import { addTask, addVision, rewriteTeamText, tasks, tasksOf, touchVision, updateTask, updateTeam, visionsOf } from './store.ts';
 import type { Agent, ChatMsg, MilestoneStatus, ModelKey, Security, Severity, Status, Task, Team, Vision, VisionStatus } from './store.ts';
@@ -21,7 +21,7 @@ import { checkName, deleteKey, envFileText, exportJson, isSensitive, listKeys, r
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { realPath } from './paths.ts';
-import { requestApproval } from './approvals.ts';
+import { cancelApprovals, requestApproval } from './approvals.ts';
 import { CHROME_SKILL, catalog, projectInstructions, projectSkills, resolveSkills } from './skills.ts';
 
 export type ServerEvent =
@@ -60,6 +60,9 @@ export function onRuntimeEvent(fn: typeof broadcast) {
 }
 
 function setStatus(agentId: string, status: Status, detail = '') {
+  // Nobody in an office that's switched off is doing anything, whatever a turn that's winding down says.
+  const a = getAgent(agentId);
+  if (a && !isOn(a.teamId) && status !== 'idle') (status = 'idle'), (detail = '');
   statuses.set(agentId, { status, detail });
   broadcast({ type: 'status', agentId, status, detail });
 }
@@ -325,6 +328,11 @@ function settleParents(teamId: string) {
 export function triageTask(task: Task) {
   const boss = orchestratorOf(task.teamId);
   if (!boss) return;
+  // With the office off the card waits on the board, to be resumed once it's on.
+  if (!isOn(task.teamId)) {
+    moveTask(task.id, { status: 'blocked', result: OFF_REASON, interrupted: true });
+    return;
+  }
   const text = task.detail && task.detail !== task.title ? `${task.title}\n\n${task.detail}` : task.title;
   send(boss.id, text, { kind: 'board', taskId: task.id }).catch(() => {});
 }
@@ -477,7 +485,7 @@ function officeServer(boss: Agent) {
             });
             setStatus(boss.id, 'thinking');
             if (!d.approved) {
-              chat(boss.id, 'system', `You declined hiring ${args.name}${d.note ? `: ${d.note}` : ''}.`);
+              if (isOn(teamId)) chat(boss.id, 'system', `You declined hiring ${args.name}${d.note ? `: ${d.note}` : ''}.`);
               return { content: [{ type: 'text', text: `The owner rejected hiring ${args.name}.${d.note ? ` Their note: ${d.note}` : ''}` }] };
             }
             note = d.note ? ` Owner's note: ${d.note}` : '';
@@ -969,6 +977,7 @@ export function startRound(teamId: string): string | null {
   const sec = getTeam(teamId)?.security;
   const { red, blue } = duo(teamId);
   if (!sec || !red || !blue) return 'Hire both the attacker and the defender first.';
+  if (!isOn(teamId)) return 'This office is switched off. Turn it on first.';
   if (sec.phase) return 'A round is already running.';
   if (isBusy(red.id) || isBusy(blue.id)) return `Wait until ${red.name} and ${blue.name} are both free.`;
   resolveTarget(teamId, sec.host);
@@ -1060,6 +1069,12 @@ export function send(agentId: string, text: string, origin: Origin, card?: Task)
   const work = prev
     .catch(() => {})
     .then(async () => {
+      // An office that's off starts nothing. The card waits as interrupted, to resume once it's on again.
+      if (target && !isOn(target.teamId)) {
+        lastOutcome.set(agentId, { ok: false, reason: OFF_REASON });
+        if (card) moveTask(card.id, { status: 'blocked', result: OFF_REASON, interrupted: true });
+        return '';
+      }
       if (card) moveTask(card.id, { status: card.kind === 'review' ? 'review' : 'doing', interrupted: false });
       // A worker's card remembers how the folder looked before and after, and has to pass the team's check.
       const tracked = card && target && !target.isOrchestrator ? await beginWork(card, target) : null;
@@ -1071,7 +1086,13 @@ export function send(agentId: string, text: string, origin: Origin, card?: Task)
       if (card) {
         const out = lastOutcome.get(agentId);
         const summary = reply.trim().split('\n').slice(-6).join('\n').slice(-400);
-        moveTask(card.id, out?.ok === false ? { status: 'blocked', result: out.reason } : { status: 'done', result: summary });
+        // Work cut short by the power switch can be picked up again with "resume".
+        const cut = out?.ok === false && !isOn(card.teamId);
+        moveTask(
+          card.id,
+          cut ? { status: 'blocked', result: OFF_REASON, interrupted: true }
+            : out?.ok === false ? { status: 'blocked', result: out.reason } : { status: 'done', result: summary },
+        );
         const boss = card.parentId ? orchestratorOf(card.teamId) : undefined;
         if (boss && !controllers.has(boss.id)) settleParents(card.teamId);
       }
@@ -1211,6 +1232,33 @@ export function stop(agentId: string) {
   controllers.get(agentId)?.abort();
 }
 
+// ---------- the office's power switch ----------
+
+const OFF_REASON = 'The office was switched off.';
+
+// Off: everyone on the team stops where they are, and nothing starts until the office is on again. Agents only
+// hold a Claude Code process while a turn runs, so with every turn stopped and refused the team uses nothing.
+// On: people are back at their desks; work that was cut short waits on the board to be resumed.
+export function setTeamPower(teamId: string, on: boolean) {
+  const team = getTeam(teamId);
+  if (!team || !!team.on === on) return;
+  const t = updateTeam(teamId, { on });
+  if (t) broadcast({ type: 'team', team: t });
+  const members = teamMembers(teamId);
+  if (!on) {
+    for (const a of members) stop(a.id);
+    // Anything they were waiting on the owner for is moot now.
+    cancelApprovals(members.map((a) => a.id), OFF_REASON);
+    for (const a of members) setStatus(a.id, 'idle');
+  }
+  const boss = orchestratorOf(teamId);
+  if (boss) {
+    chat(boss.id, 'system', on
+      ? 'You switched the office on.'
+      : 'You switched the office off. Everyone stopped, and nothing runs here until you switch it back on.');
+  }
+}
+
 // Between tasks, a session bigger than this starts over, so every later step doesn't re-read a huge history.
 const CLEAR_AT = Number(process.env.AGENT_OFFICE_CLEAR_AT ?? 100_000);
 
@@ -1273,6 +1321,11 @@ function childEnv() {
 async function runTurn(agentId: string, text: string, origin: Origin, retried = false): Promise<string> {
   const agent = getAgent(agentId);
   if (!agent) return '';
+  // The last gate: no Claude session ever starts for an office that's off.
+  if (!isOn(agent.teamId)) {
+    lastOutcome.set(agentId, { ok: false, reason: OFF_REASON });
+    return '';
+  }
   if (!retried) {
     if (origin.kind === 'peer') chat(agentId, 'peer', text, { fromId: origin.fromId, mode: origin.mode });
     else if (origin.kind === 'board') chat(agentId, 'board', text);

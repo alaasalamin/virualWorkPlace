@@ -40,6 +40,9 @@ const isTrusted = (a) => {
   return caps.has('trust') ? !!a.trusted : localTrust.has(a.id);
 };
 const MAX_FREE_TEAM = 8;
+// Each office has a power switch and starts off. An older server has no switch, and there everything runs.
+const teamOn = (teamId) => !caps.has('power') || !!teams.get(teamId)?.on;
+const isWorking = (id) => (statuses[id]?.status ?? 'idle') !== 'idle' && statuses[id]?.status !== 'error';
 // Same tripwire as server/rules.ts: system commands and deleting a home, disk or top-level folder still ask.
 const SYSTEM = /(^|[;&|(`\n])\s*(sudo|su|doas|dd|mkfs\S*|diskutil|launchctl|osascript|security|defaults|shutdown|reboot)(\s|$)/;
 const RM = /(?:^|[;&|(`\n])\s*rm\s+([^;&|\n)]*)/g;
@@ -164,6 +167,7 @@ function onEvent(e) {
       refreshBoardTools(e.team.id);
       if (selected) {
         renderHead();
+        renderComposer();
         renderTrust();
         renderRules();
       }
@@ -183,8 +187,7 @@ function onEvent(e) {
       break;
     case 'run': {
       runs.set(e.run.teamId, e.run);
-      const room = roomFor(e.run.teamId);
-      if (room) renderRun(room, e.run);
+      showRun(e.run.teamId);
       onRunEvent(e);
       break;
     }
@@ -373,7 +376,7 @@ function renderHover() {
       <dt>Effort</dt><dd>${esc(effortLabel(a.effort))}</dd>
       ${a.project ? `<dt>Project</dt><dd>${esc(a.project)}</dd>` : ''}
       ${a.skills?.length ? `<dt>Skills</dt><dd>${a.skills.length}</dd>` : ''}
-      <dt>Now</dt><dd>${esc((statuses[a.id]?.status ?? 'idle') === 'idle' ? 'Free' : statusLine(a))}</dd>
+      <dt>Now</dt><dd>${esc(!teamOn(a.teamId) ? 'Office is off' : (statuses[a.id]?.status ?? 'idle') === 'idle' ? 'Free' : statusLine(a))}</dd>
       ${etaRows(a).map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === 'Task' ? ' class="clamp"' : ''}>${esc(v)}</dd>`).join('')}
     </dl>`;
 }
@@ -492,11 +495,22 @@ function renderOffice() {
     fitStage(room);
     renderWhiteboard(room, t.id);
     renderVisionBar(room, t.id);
-    renderRun(room, runs.get(t.id));
+    showRun(t.id);
   }
   for (const a of agents.values()) updateStation(a.id);
   const people = agents.size;
   $('team-count').textContent = `${list.length} ${list.length === 1 ? 'team' : 'teams'}, ${people} ${people === 1 ? 'person' : 'people'}`;
+}
+
+// The play button, which only starts things while the office is on.
+function showRun(teamId) {
+  const room = roomFor(teamId);
+  if (!room) return;
+  const run = runs.get(teamId);
+  renderRun(room, run);
+  const btn = room.querySelector('.run-btn');
+  btn.disabled = !teamOn(teamId) && !run?.running;
+  if (btn.disabled) btn.title = 'Switch the office on to run the project';
 }
 
 function showVisions(teamId) {
@@ -798,7 +812,6 @@ function renderHead() {
   $('p-dismiss').hidden = a.isOrchestrator;
   $('p-dismiss').textContent = `Let ${a.name} go`;
   delete $('p-dismiss').dataset.armed;
-  $('input').placeholder = `Message ${a.name}…`;
 }
 
 function renderSkills() {
@@ -911,6 +924,15 @@ $('tab-work').addEventListener('click', () => setTab('work'));
 function renderComposer() {
   const s = statuses[selected]?.status ?? 'idle';
   $('p-stop').hidden = s === 'idle' || s === 'error';
+  const a = agents.get(selected);
+  if (!a) return;
+  // Nobody answers while their office is switched off.
+  const off = !teamOn(a.teamId);
+  $('input').disabled = off;
+  $('p-send').disabled = off;
+  $('input').placeholder = off
+    ? `${teams.get(a.teamId)?.name ?? 'This office'} is switched off. Switch it on to talk to ${a.name}.`
+    : `Message ${a.name}…`;
 }
 
 function openChat(id, tab = 'chat') {
@@ -1028,6 +1050,10 @@ let cameraRestored = initWorld({
   onSecurity: (teamId) => openSecurity(teamId),
   onReset: (teamId) => sendWS({ type: 'reset_team', teamId }),
   onDelete: (teamId) => sendWS({ type: 'delete_team', teamId }),
+  onPower: (teamId, on) => sendWS({ type: 'set_power', teamId, on }),
+  isOn: teamOn,
+  hasPower: () => caps.has('power'),
+  busyCount: (teamId) => [...agents.values()].filter((a) => a.teamId === teamId && isWorking(a.id)).length,
 });
 initSafe({ send: sendWS, getTeam: (id) => teams.get(id) });
 initSecurity({
