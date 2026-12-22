@@ -9,7 +9,7 @@ import {
 import type { ModelKey } from './store.ts';
 import { catalog, ensureOfficePlugin, resolveSkills } from './skills.ts';
 import { approveWaiting, decide, onApprovalChange, pendingApprovals } from './approvals.ts';
-import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, revertTask, scrubHistory, send, setTeamPower, startRound, stop, triageTask } from './runtime.ts';
+import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, resumeTeam, revertTask, scrubHistory, send, setTeamPower, startRound, stop, triageTask } from './runtime.ts';
 import { validHost, validSsh } from './security.ts';
 import { diffBetween } from './snapshots.ts';
 import { changesFor, flushChanges, loadChanges } from './changes.ts';
@@ -133,8 +133,10 @@ wss.on('connection', (ws) => {
       system: latestSystem(),
       runs: allRuns(),
       previewPort: PREVIEW_PORT,
+      // Exact model behind each choice, so the page can show its version.
+      models: MODELS,
       // Tells the page which newer controls this server understands.
-      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security', 'power'],
+      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security', 'power', 'resume-team'],
       skills: catalog().map(({ id, name, description, plugin }) => ({ id, name, description, plugin })),
     }),
   );
@@ -286,6 +288,10 @@ wss.on('connection', (ws) => {
       }
       case 'resume_tasks': {
         if (isOn(String(m.teamId))) resumeInterrupted(String(m.teamId));
+        break;
+      }
+      case 'resume_team': {
+        resumeTeam(String(m.teamId)).catch((e) => console.error('resume failed', e));
         break;
       }
       case 'revert_task': {

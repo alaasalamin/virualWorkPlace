@@ -114,6 +114,7 @@ function onEvent(e) {
       chats = e.chats;
       skillCatalog = e.skills ?? [];
       caps = new Set(e.caps ?? []);
+      setModelVersions(e.models);
       Object.assign(statuses, e.statuses);
       approvals.clear();
       for (const a of e.approvals) approvals.set(a.id, a);
@@ -200,6 +201,7 @@ function onEvent(e) {
       tasks.set(e.task.id, e.task);
       const room = roomFor(e.task.teamId);
       if (room) renderWhiteboard(room, e.task.teamId);
+      showResume(e.task.teamId);
       refreshBoard(e.task.teamId);
       if (e.task.status === 'blocked' && before?.status !== 'blocked') {
         alertProblem(`Agent Office: a task stopped`, `${agents.get(e.task.assigneeId)?.name ?? 'Someone'}: ${e.task.title}`);
@@ -212,6 +214,7 @@ function onEvent(e) {
       if (t) {
         const room = roomFor(t.teamId);
         if (room) renderWhiteboard(room, t.teamId);
+        showResume(t.teamId);
         refreshBoard(t.teamId);
       }
       break;
@@ -277,6 +280,7 @@ function onEvent(e) {
     case 'status':
       statuses[e.agentId] = { status: e.status, detail: e.detail };
       updateStation(e.agentId);
+      if (agents.has(e.agentId)) showResume(agents.get(e.agentId).teamId);
       if (agents.get(e.agentId)?.security) refreshSecurity(agents.get(e.agentId).teamId);
       visitStatus(e.agentId, e.status);
       if (selected === e.agentId) renderComposer();
@@ -496,6 +500,7 @@ function renderOffice() {
     renderWhiteboard(room, t.id);
     renderVisionBar(room, t.id);
     showRun(t.id);
+    showResume(t.id);
   }
   for (const a of agents.values()) updateStation(a.id);
   const people = agents.size;
@@ -513,7 +518,20 @@ function showRun(teamId) {
   if (btn.disabled) btn.title = 'Switch the office on to run the project';
 }
 
+// "Resume work" shows when nobody on the team is working and a vision or card is still unfinished.
+function showResume(teamId) {
+  const btn = roomFor(teamId)?.querySelector('.resume-team');
+  if (!btn) return;
+  const boss = orchOf(teamId);
+  const working = [...agents.values()].some((a) => a.teamId === teamId && !a.security && isWorking(a.id));
+  const open = [...visions.values()].some((v) => v.teamId === teamId && v.status === 'active')
+    || [...tasks.values()].some((t) => t.teamId === teamId && t.status !== 'done' && !t.replaced);
+  btn.hidden = !caps.has('resume-team') || !boss || working || !open;
+  btn.title = `${teamOn(teamId) ? '' : 'Switch the office on and have '}${boss?.name ?? 'The orchestrator'} ${teamOn(teamId) ? 'picks' : 'pick'} up the unfinished visions and tasks and ${teamOn(teamId) ? 'guides' : 'guide'} the team`;
+}
+
 function showVisions(teamId) {
+  showResume(teamId);
   const room = roomFor(teamId);
   if (room) renderVisionBar(room, teamId);
   refreshVisions(teamId);
@@ -630,6 +648,19 @@ function esc(s) {
 }
 
 const MODEL_NAMES = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+
+// The server says which exact model each choice runs: 'claude-opus-5-6' becomes 'Opus 5.6'.
+function setModelVersions(models) {
+  for (const [key, id] of Object.entries(models ?? {})) {
+    const version = /-(\d+(?:-\d{1,2})*)(?:-\d{8})?$/.exec(id)?.[1].replaceAll('-', '.');
+    const family = key[0].toUpperCase() + key.slice(1);
+    MODEL_NAMES[key] = version ? `${family} ${version}` : family;
+  }
+  for (const o of document.querySelectorAll('#p-model option, #team-form select[name="model"] option')) {
+    o.dataset.note ??= /\(.*\)$/.exec(o.textContent)?.[0] ?? '';
+    o.textContent = [MODEL_NAMES[o.value] ?? o.value, o.dataset.note].filter(Boolean).join(' ');
+  }
+}
 
 function renderMemos() {
   const box = $('memos');
@@ -1051,6 +1082,7 @@ let cameraRestored = initWorld({
   onReset: (teamId) => sendWS({ type: 'reset_team', teamId }),
   onDelete: (teamId) => sendWS({ type: 'delete_team', teamId }),
   onPower: (teamId, on) => sendWS({ type: 'set_power', teamId, on }),
+  onResume: (teamId) => sendWS({ type: 'resume_team', teamId }),
   isOn: teamOn,
   hasPower: () => caps.has('power'),
   busyCount: (teamId) => [...agents.values()].filter((a) => a.teamId === teamId && isWorking(a.id)).length,

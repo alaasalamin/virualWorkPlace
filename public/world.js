@@ -19,7 +19,7 @@ const minimap = $('minimap');
 
 const cam = { x: ROOM_W / 2, y: ROOM_H / 2, z: 0.6 };
 let teams = [];
-let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {}, onPower: () => {}, isOn: () => true, hasPower: () => false, busyCount: () => 0 };
+let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {}, onPower: () => {}, onResume: () => {}, isOn: () => true, hasPower: () => false, busyCount: () => 0 };
 let alertTeams = new Set();
 
 export const cellToWorld = (col, row) => ({ x: col * CELL_W, y: row * CELL_H });
@@ -219,7 +219,10 @@ function makeRoom(team) {
   el.className = 'room';
   el.dataset.team = team.id;
   el.innerHTML = `
-    <button class="power" role="switch" aria-checked="false" hidden><span class="power-track" aria-hidden="true"><i></i></span><b>Off</b></button>
+    <div class="room-power">
+      <button class="power" role="switch" aria-checked="false" hidden><span class="power-track" aria-hidden="true"><i></i></span><b>Off</b></button>
+      <button class="resume-team" hidden>Resume work</button>
+    </div>
     <div class="wall">
       <button class="sign" title="Rename team"></button>
       <div class="room-actions">
@@ -285,6 +288,17 @@ function makeRoom(team) {
     }
     disarm();
     handlers.onPower(team.id, !on);
+  });
+  const resume = el.querySelector('.resume-team');
+  resume.addEventListener('click', () => {
+    // Off until the orchestrator starts (which hides the button), so a double click sends one request.
+    resume.disabled = true;
+    resume.textContent = 'Resuming…';
+    setTimeout(() => {
+      resume.disabled = false;
+      resume.textContent = 'Resume work';
+    }, 5000);
+    handlers.onResume(team.id);
   });
   el.querySelector('.sign').addEventListener('click', () => handlers.onSign(team.id));
   el.querySelector('.whiteboard').addEventListener('click', () => handlers.onBoard(team.id));

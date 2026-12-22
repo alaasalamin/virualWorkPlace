@@ -1377,10 +1377,29 @@ select.chip { font: inherit; font-size: 12.5px; color: inherit; cursor: pointer;
 
 /* ---------- the office's power switch ---------- */
 
-.power {
+.room-power {
   position: absolute;
   left: 40px;
   top: -64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.resume-team {
+  padding: 8px 16px;
+  font: 600 16px/1.2 var(--display);
+  color: #fff;
+  background: var(--go);
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 4px 0 var(--ink);
+  cursor: pointer;
+}
+.resume-team[hidden] { display: none; }
+.resume-team:hover { filter: brightness(1.06); }
+.resume-team:active { translate: 0 2px; box-shadow: 0 2px 0 var(--ink); }
+.resume-team:disabled { opacity: .7; cursor: default; }
+.power {
   display: flex;
   align-items: center;
   gap: 10px;

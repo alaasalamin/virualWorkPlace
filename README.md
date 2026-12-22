@@ -16,6 +16,11 @@ closed and the play button won't start anything. Switching an office off stops e
 whatever the play button started; cards that were cut short, or added while it was off, wait on the board
 under "Resume interrupted tasks" for when it's back on.
 
+When a team has stopped with visions or cards unfinished, a "Resume work" button appears next to its power
+switch. It switches the office on if needed, hands interrupted cards back to whoever had them, and has the
+orchestrator pick up the open visions and stopped cards and assign the next steps. It doesn't count as approval
+for anything that was waiting on you, such as a deploy.
+
 Each building has a whiteboard: click it for the team's task board, which fills in on
 its own as work is assigned, reviewed and finished. Stopped tasks can be retried.
 Cards show how many files a task changed: click that for the full diff, including what shell

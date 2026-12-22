@@ -311,7 +311,7 @@ function boardText(teamId: string) {
 function settleParents(teamId: string) {
   const all = tasksOf(teamId);
   for (const parent of all.filter((t) => !t.parentId && t.status === 'doing')) {
-    const parts = all.filter((p) => p.parentId === parent.id);
+    const parts = all.filter((p) => p.parentId === parent.id && !p.replaced);
     if (!parts.length || parts.some((p) => p.status === 'todo' || p.status === 'doing' || p.status === 'review')) continue;
     const names = [...new Set(parts.map((p) => getAgent(p.assigneeId)?.name ?? 'someone'))];
     const stopped = parts.filter((p) => p.status === 'blocked');
@@ -562,6 +562,10 @@ function officeServer(boss: Agent) {
             const parent = tasksOf(teamId).find((t) => t.id === task_id && !t.parentId);
             if (!parent) return { content: [{ type: 'text', text: `There's no task ${task_id} on your board. Use list_tasks.` }], isError: true };
             parentId = parent.id;
+            // Handing out a stopped card again: its old stopped parts no longer hold it back.
+            if (parent.status === 'blocked') {
+              for (const p of tasksOf(teamId)) if (p.parentId === parent.id && p.status === 'blocked') moveTask(p.id, { replaced: true });
+            }
             if (parent.status !== 'doing') moveTask(parent.id, { status: 'doing', result: '' });
           }
           broadcast({ type: 'peer', fromId: boss.id, toId: a.id, mode: 'assign', text: redact(teamId, task) });
@@ -1256,6 +1260,49 @@ export function setTeamPower(teamId: string, on: boolean) {
     chat(boss.id, 'system', on
       ? 'You switched the office on.'
       : 'You switched the office off. Everyone stopped, and nothing runs here until you switch it back on.');
+  }
+}
+
+// ---------- resuming a stopped team ----------
+
+const resuming = new Set<string>();
+
+// The owner's "Resume work" button. Switches the office on if needed, gives interrupted cards back to whoever had
+// them, then has the orchestrator pick up the unfinished visions and cards and direct the team.
+export async function resumeTeam(teamId: string) {
+  const crew = () => teamMembers(teamId).filter((a) => !a.security);
+  if (!getTeam(teamId) || !orchestratorOf(teamId) || resuming.has(teamId)) return;
+  if (isOn(teamId) && crew().some((a) => isBusy(a.id))) return;
+  resuming.add(teamId);
+  try {
+    // Turns cut off by the switch need a moment to wind down; let them, so their cards are marked before we look.
+    if (!isOn(teamId)) await Promise.allSettled(crew().map((a) => queues.get(a.id)));
+    const boss = orchestratorOf(teamId);
+    if (!boss) return;
+    const visions = visionsOf(teamId).filter((v) => v.status === 'active').sort((a, b) => b.updatedAt - a.updatedAt);
+    const open = tasksOf(teamId).filter((t) => t.status !== 'done' && !t.replaced);
+    if (!visions.length && !open.length) return;
+    setTeamPower(teamId, true);
+    const back = open.filter((t) => t.interrupted && t.status === 'blocked' && getAgent(t.assigneeId));
+    resumeInterrupted(teamId);
+    const line = (t: Task) => `- ${t.title} (id ${t.parentId ?? t.id}; ${getAgent(t.assigneeId)?.name ?? 'someone who left'}${t.result ? `; ${t.result.slice(0, 300)}` : ''})`;
+    const stopped = tasksOf(teamId).filter((t) => t.status === 'blocked' && !t.replaced && !t.parentId);
+    const handed = back.filter((t) => t.assigneeId !== boss.id);
+    const text = [
+      'The team had stopped, and the owner pressed "Resume work". Get everyone going again and lead them until the open work is finished.',
+      visions.length ? `Unfinished visions, most recent first:\n${visions.map(visionText).join('\n')}` : '',
+      handed.length ? `Already handed back to the people who had them; don't assign these again, their reports will come to you:\n${handed.map((t) => `- ${t.title} (${getAgent(t.assigneeId)?.name})`).join('\n')}` : '',
+      stopped.length ? `Stopped cards that still need someone (pass the id as task_id):\n${stopped.map(line).join('\n')}` : '',
+      `What to do now:
+1. Check list_team and list_tasks. Where a milestone may already be finished, check the project files or the last reports, and update it with update_vision instead of redoing it.
+2. Pick the next step for the most recent vision first, then others that free teammates can work on in parallel. Assign each with assign_task, passing vision_id and milestone, and say what is already done and what is left.
+3. As reports arrive, keep assigning the next step until the visions are done.
+Resuming isn't approval for anything you were waiting on the owner for, or for deploying, pushing or changing production. List those for the owner and carry on with the rest.
+Finish with a short note to the owner: who is working on what, and what you need from them.`,
+    ].filter(Boolean).join('\n\n');
+    send(boss.id, text, { kind: 'check', label: `You pressed Resume work. ${boss.name} is picking up the open visions and tasks.` }).catch(() => {});
+  } finally {
+    resuming.delete(teamId);
   }
 }
 

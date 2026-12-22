@@ -12,9 +12,9 @@ const STATE_FILE = join(DATA_DIR, 'state.json');
 export type ModelKey = 'fable' | 'opus' | 'sonnet' | 'haiku';
 
 export const MODELS: Record<ModelKey, string> = {
-  fable: 'claude-fable-5-1',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
+  fable: 'claude-fable-5-2',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-5-5',
 };
 
@@ -139,6 +139,8 @@ export type Task = {
   reverted?: boolean;
   // Unfinished when the app stopped; can be picked up again with "resume".
   interrupted?: boolean;
+  // A stopped part of a bigger card whose work was handed out again; the parent no longer waits on it.
+  replaced?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -357,7 +359,7 @@ export function addTask(t: Pick<Task, 'teamId' | 'kind' | 'title' | 'detail' | '
 
 export function updateTask(
   id: string,
-  patch: Partial<Pick<Task, 'status' | 'result' | 'folder' | 'baseTree' | 'endTree' | 'changed' | 'shared' | 'reverted' | 'interrupted'>>,
+  patch: Partial<Pick<Task, 'status' | 'result' | 'folder' | 'baseTree' | 'endTree' | 'changed' | 'shared' | 'reverted' | 'interrupted' | 'replaced'>>,
 ) {
   const t = state.tasks.find((x) => x.id === id);
   if (!t) return;
