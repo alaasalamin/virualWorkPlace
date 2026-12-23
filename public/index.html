@@ -214,6 +214,13 @@
           <option value="sonnet">Sonnet</option>
           <option value="opus">Opus</option>
           <option value="fable">Fable</option>
+        </select><select class="chip" id="p-effort" aria-label="Effort" title="How hard this agent thinks, from its next turn. Higher is more thorough but slower, and uses your limits faster." hidden>
+          <option value="">Default effort</option>
+          <option value="low">Low effort</option>
+          <option value="medium">Medium effort</option>
+          <option value="high">High effort</option>
+          <option value="xhigh">Extra high effort</option>
+          <option value="max">Max effort</option>
         </select><span class="chip" id="p-project"></span><span class="usage" id="p-cost" title="Estimated API-equivalent cost of this agent's work. On a Max plan this comes out of your usage limits, not money."></span></p>
       </div>
       <button class="icon-btn" id="p-close" aria-label="Close chat">✕</button>

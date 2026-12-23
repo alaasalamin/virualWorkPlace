@@ -49,8 +49,9 @@ export function allowedByRules(rules: string[], toolName: string, input: Record<
 
 // Commands the owner is still asked about when an agent works without asking: ones that take over the
 // machine, or delete a whole home, disk or top-level folder. A tripwire for mistakes, not a sandbox.
-// Only where a command starts, so the word "security" inside a message or a sed script doesn't count.
-const SYSTEM = /(^|[;&|(`\n])\s*(sudo|su|doas|dd|mkfs\S*|diskutil|launchctl|osascript|security|defaults|shutdown|reboot)(\s|$)/;
+// Only where a command starts, so the word "security" inside a message or a sed script doesn't count,
+// and "security" followed by an ordinary word ("(security review)") is prose, not the Keychain tool.
+const SYSTEM = /(^|[;&|(`\n])\s*(sudo|su|doas|dd|mkfs\S*|diskutil|launchctl|osascript|security(?!\s+(?!(?:import|export|cms|authorize|authorizationdb|smartcards|filevault)\b|\w+-)[a-z]+\b)|defaults|shutdown|reboot)(\s|$)/;
 const RM = /(?:^|[;&|(`\n])\s*rm\s+([^;&|\n)]*)/g;
 const SCRATCH = /^(\/private)?\/(tmp|var\/folders)(\/|$)/;
 

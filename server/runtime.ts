@@ -3,7 +3,7 @@ import type { CanUseTool, Options, SDKMessage } from '@anthropic-ai/claude-agent
 import { z } from 'zod';
 import { resolve, sep } from 'node:path';
 import {
-  MODELS, PROJECTS_DIR, addAgent, addChat, findAgentByName, getAgent, getTeam, isOn, orchestratorOf, removeAgent, statuses, teamMembers, updateAgent,
+  MODELS, PROJECTS_DIR, addAgent, addChat, findAgentByName, getAgent, getTeam, isOn, isTrusted, orchestratorOf, removeAgent, statuses, teamMembers, updateAgent,
 } from './store.ts';
 import { addTask, addVision, rewriteTeamText, tasks, tasksOf, touchVision, updateTask, updateTeam, visionsOf } from './store.ts';
 import type { Agent, ChatMsg, MilestoneStatus, ModelKey, Security, Severity, Status, Task, Team, Vision, VisionStatus } from './store.ts';
@@ -141,7 +141,7 @@ function permissionsFor(agent: Agent): CanUseTool {
     // An agent the owner trusts works without asking, except for the few commands that could hurt the machine.
     // File edits aren't held back: an agent that can run commands can write anywhere anyway.
     const risky = toolName === 'Bash' && (onServer || needsOwner(input.command));
-    if (fresh.trusted && !risky) return { behavior: 'allow', updatedInput: input };
+    if (isTrusted(fresh) && !risky) return { behavior: 'allow', updatedInput: input };
     const prev = statuses.get(agent.id);
     setStatus(agent.id, 'waiting', `wants to use ${toolName}`);
     // What "always" would remember: the tool, or for a shell command only commands that start the same way.
@@ -1399,6 +1399,7 @@ async function runTurn(agentId: string, text: string, origin: Origin, retried = 
 
   const options: Options = {
     model: MODELS[agent.model],
+    ...(agent.effortChoice ? { effort: agent.effortChoice } : {}),
     cwd: agent.cwd,
     resume: agent.sessionId ?? undefined,
     abortController: abort,

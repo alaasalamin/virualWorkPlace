@@ -19,7 +19,7 @@ const minimap = $('minimap');
 
 const cam = { x: ROOM_W / 2, y: ROOM_H / 2, z: 0.6 };
 let teams = [];
-let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {}, onPower: () => {}, onResume: () => {}, isOn: () => true, hasPower: () => false, busyCount: () => 0 };
+let handlers = { onLot: () => {}, onSign: () => {}, onBoard: () => {}, onPreview: () => {}, onSafe: () => {}, onRun: () => {}, onRunLog: () => {}, onSecurity: () => {}, onCamera: () => {}, onPower: () => {}, onResume: () => {}, onTeamTrust: () => {}, hasTeamTrust: () => false, isOn: () => true, hasPower: () => false, busyCount: () => 0 };
 let alertTeams = new Set();
 
 export const cellToWorld = (col, row) => ({ x: col * CELL_W, y: row * CELL_H });
@@ -221,6 +221,7 @@ function makeRoom(team) {
   el.innerHTML = `
     <div class="room-power">
       <button class="power" role="switch" aria-checked="false" hidden><span class="power-track" aria-hidden="true"><i></i></span><b>Off</b></button>
+      <button class="power team-trust" role="switch" aria-checked="false" hidden><span class="power-track" aria-hidden="true"><i></i></span><b>Work without asking me</b></button>
       <button class="resume-team" hidden>Resume work</button>
     </div>
     <div class="wall">
@@ -289,6 +290,8 @@ function makeRoom(team) {
     disarm();
     handlers.onPower(team.id, !on);
   });
+  const trust = el.querySelector('.team-trust');
+  trust.addEventListener('click', () => handlers.onTeamTrust(team.id, trust.getAttribute('aria-checked') !== 'true'));
   const resume = el.querySelector('.resume-team');
   resume.addEventListener('click', () => {
     // Off until the orchestrator starts (which hides the button), so a double click sends one request.
@@ -348,6 +351,12 @@ export function renderRooms(list) {
     el.querySelector('.project-tag').textContent = `Project: ${t.project}`;
     el.querySelector('.power').setAttribute('aria-label', `${t.name} power`);
     paintPower(el, t.id);
+    const trust = el.querySelector('.team-trust');
+    trust.hidden = !handlers.hasTeamTrust();
+    trust.setAttribute('aria-checked', String(!!t.trusted));
+    trust.title = t.trusted
+      ? 'On for everyone on this team, new hires included. They still ask before system commands like sudo. Click to go back to asking; members ticked in their own panel stay ticked'
+      : 'Let everyone on this team, new hires included, use their tools without asking. They still ask before system commands like sudo';
   }
   renderLots();
   drawMinimap();

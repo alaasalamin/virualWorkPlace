@@ -35,16 +35,18 @@ function saveLocalTrust() {
   } catch {}
 }
 // For a worker: use tools without asking. For an orchestrator: hire and let go without asking.
+// The team's own switch covers everyone but the orchestrator and the security duo.
+const teamTrusts = (a) => !a.isOrchestrator && !a.security && !!teams.get(a.teamId)?.trusted;
 const isTrusted = (a) => {
   if (a.isOrchestrator) return caps.has('hiring') ? !!teams.get(a.teamId)?.freeHiring : localTrust.has(a.id);
-  return caps.has('trust') ? !!a.trusted : localTrust.has(a.id);
+  return caps.has('trust') ? !!a.trusted || teamTrusts(a) : localTrust.has(a.id);
 };
 const MAX_FREE_TEAM = 8;
 // Each office has a power switch and starts off. An older server has no switch, and there everything runs.
 const teamOn = (teamId) => !caps.has('power') || !!teams.get(teamId)?.on;
 const isWorking = (id) => (statuses[id]?.status ?? 'idle') !== 'idle' && statuses[id]?.status !== 'error';
 // Same tripwire as server/rules.ts: system commands and deleting a home, disk or top-level folder still ask.
-const SYSTEM = /(^|[;&|(`\n])\s*(sudo|su|doas|dd|mkfs\S*|diskutil|launchctl|osascript|security|defaults|shutdown|reboot)(\s|$)/;
+const SYSTEM = /(^|[;&|(`\n])\s*(sudo|su|doas|dd|mkfs\S*|diskutil|launchctl|osascript|security(?!\s+(?!(?:import|export|cms|authorize|authorizationdb|smartcards|filevault)\b|\w+-)[a-z]+\b)|defaults|shutdown|reboot)(\s|$)/;
 const RM = /(?:^|[;&|(`\n])\s*rm\s+([^;&|\n)]*)/g;
 const SCRATCH = /^(\/private)?\/(tmp|var\/folders)(\/|$)/;
 function risky(command) {
@@ -377,7 +379,7 @@ function renderHover() {
     <dl>
       <dt>Usage</dt><dd>${used}</dd>
       <dt>Model</dt><dd>${esc(MODEL_NAMES[a.model] ?? a.model)}</dd>
-      <dt>Effort</dt><dd>${esc(effortLabel(a.effort))}</dd>
+      <dt>Effort</dt><dd>${esc(effortLabel(a.effortChoice ?? a.effort))}</dd>
       ${a.project ? `<dt>Project</dt><dd>${esc(a.project)}</dd>` : ''}
       ${a.skills?.length ? `<dt>Skills</dt><dd>${a.skills.length}</dd>` : ''}
       <dt>Now</dt><dd>${esc(!teamOn(a.teamId) ? 'Office is off' : (statuses[a.id]?.status ?? 'idle') === 'idle' ? 'Free' : statusLine(a))}</dd>
@@ -838,6 +840,8 @@ function renderHead() {
   $('p-role').textContent = a.role;
   $('p-team').textContent = teams.get(a.teamId)?.name ?? '';
   $('p-model').value = a.model;
+  $('p-effort').value = a.effortChoice ?? '';
+  $('p-effort').hidden = !caps.has('effort');
   $('p-project').textContent = a.project ?? '';
   $('p-cost').textContent = a.costUsd ? `≈ $${a.costUsd.toFixed(2)} of usage` : '';
   $('p-dismiss').hidden = a.isOrchestrator;
@@ -883,6 +887,7 @@ function renderTrust() {
   box.hidden = !a;
   if (box.hidden) return;
   $('p-trust-on').checked = isTrusted(a);
+  $('p-trust-on').disabled = teamTrusts(a);
   if (a.isOrchestrator) {
     $('p-trust-label').textContent = 'Hire and let go without asking me';
     $('p-trust-note').textContent = caps.has('hiring')
@@ -894,7 +899,7 @@ function renderTrust() {
   $('p-trust-note').textContent = caps.has('trust')
     ? a.security
       ? `${a.name} still asks before anything that could lock you out of the server, take it down or flood it: firewall and SSH settings, stopping services, users, package removals${a.security === 'red' ? ', and any scan aimed at another host' : ''}.`
-      : `${a.name} still asks before system commands like sudo, and before editing files outside the projects folder.`
+      : `${teamTrusts(a) ? 'On for the whole team; change it above the office. ' : ''}${a.name} still asks before system commands like sudo and before deleting whole top-level folders.`
     : `Until the office is restarted this only works while this page is open, and ${a.name} still asks before system commands and edits outside its own folder.`;
 }
 
@@ -1023,6 +1028,9 @@ $('input').addEventListener('keydown', (e) => {
   }
 });
 $('p-stop').addEventListener('click', () => sendWS({ type: 'stop', agentId: selected }));
+$('p-effort').addEventListener('change', (e) => {
+  if (selected) sendWS({ type: 'set_effort', agentId: selected, effort: e.target.value });
+});
 $('p-model').addEventListener('change', (e) => {
   if (selected) sendWS({ type: 'set_model', agentId: selected, model: e.target.value });
 });
@@ -1083,6 +1091,8 @@ let cameraRestored = initWorld({
   onDelete: (teamId) => sendWS({ type: 'delete_team', teamId }),
   onPower: (teamId, on) => sendWS({ type: 'set_power', teamId, on }),
   onResume: (teamId) => sendWS({ type: 'resume_team', teamId }),
+  onTeamTrust: (teamId, on) => sendWS({ type: 'set_team_trust', teamId, on }),
+  hasTeamTrust: () => caps.has('team-trust'),
   isOn: teamOn,
   hasPower: () => caps.has('power'),
   busyCount: (teamId) => [...agents.values()].filter((a) => a.teamId === teamId && isWorking(a.id)).length,

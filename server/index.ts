@@ -3,10 +3,10 @@ import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize, sep } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
-  ROOT, MODELS, load, flush, agents, chats, createTeam, findAgentByName, getAgent, removeAgent, statuses, teamAt, teams,
-  removeTeam, isOn, teamMembers, updateAgent, updateTeam,
+  ROOT, EFFORTS, MODELS, load, flush, agents, chats, createTeam, findAgentByName, getAgent, removeAgent, statuses, teamAt, teams,
+  removeTeam, isOn, isTrusted, teamMembers, updateAgent, updateTeam,
 } from './store.ts';
-import type { ModelKey } from './store.ts';
+import type { Effort, ModelKey } from './store.ts';
 import { catalog, ensureOfficePlugin, resolveSkills } from './skills.ts';
 import { approveWaiting, decide, onApprovalChange, pendingApprovals } from './approvals.ts';
 import { cardTitle, createTask, fireSecurity, hireSecurity, onRuntimeEvent, resetTeamMemory, resumeInterrupted, resumeTeam, revertTask, scrubHistory, send, setTeamPower, startRound, stop, triageTask } from './runtime.ts';
@@ -136,7 +136,7 @@ wss.on('connection', (ws) => {
       // Exact model behind each choice, so the page can show its version.
       models: MODELS,
       // Tells the page which newer controls this server understands.
-      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security', 'power', 'resume-team'],
+      caps: ['check', 'rules', 'resume', 'diff', 'trust', 'hiring', 'security', 'power', 'resume-team', 'team-trust', 'effort'],
       skills: catalog().map(({ id, name, description, plugin }) => ({ id, name, description, plugin })),
     }),
   );
@@ -240,6 +240,14 @@ wss.on('connection', (ws) => {
         const updated = updateAgent(a.id, { trusted: !!m.on });
         if (updated) broadcast({ type: 'agent', agent: updated });
         if (m.on) approveWaiting(a.id);
+        break;
+      }
+      case 'set_team_trust': {
+        // The same for everyone on the team, and for whoever joins later. Agents ticked on their own stay ticked.
+        const t = updateTeam(String(m.teamId), { trusted: !!m.on });
+        if (!t) break;
+        broadcast({ type: 'team', team: t });
+        if (m.on) for (const a of teamMembers(t.id)) if (isTrusted(a)) approveWaiting(a.id);
         break;
       }
       case 'set_hiring': {
@@ -416,6 +424,16 @@ wss.on('connection', (ws) => {
         // Takes effect from the agent's next turn; the session carries over.
         if (!(String(m.model) in MODELS)) break;
         const updated = updateAgent(String(m.agentId), { model: String(m.model) as ModelKey });
+        if (updated) broadcast({ type: 'agent', agent: updated });
+        break;
+      }
+      case 'set_effort': {
+        // From the agent's next turn. Anything but a known level means the model's default.
+        const a = getAgent(String(m.agentId));
+        if (!a) break;
+        const effortChoice = EFFORTS.includes(m.effort) ? (m.effort as Effort) : undefined;
+        // What the last turn ran at no longer says what the next one will.
+        const updated = updateAgent(a.id, { effortChoice, effort: undefined });
         if (updated) broadcast({ type: 'agent', agent: updated });
         break;
       }

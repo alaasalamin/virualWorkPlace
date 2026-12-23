@@ -93,8 +93,11 @@ Requires Node 24+ and Claude Code logged in (`claude` → `/login`). Don't set
   same way (`npm run test …`), for that agent or the whole team; commands that chain or redirect, and
   risky ones like `rm`, are asked about every time. Remove rules from the agent's chat panel.
   Tick "Work without asking me" there to let a worker use its tools without memos at all; it still
-  asks before system commands such as `sudo`, deleting folders outside the project, and editing files
-  outside the projects folder.
+  asks before system commands such as `sudo`, and deleting whole top-level folders.
+- The "Work without asking me" switch above an office does the same for the whole team, new hires included, but
+  not for the security duo. Members ticked in their own panel stay ticked when it's switched off.
+- Next to the model in a chat panel you can pick each agent's effort, from low to max. It applies from their next
+  turn; "Default effort" leaves it to the model.
 - Tick "Hire and let go without asking me" in an orchestrator's chat panel and it hires on its own when
   more hands would speed the work up, choosing each hire's model and skills, and releases those hires
   (`release_agent`) once they're idle and no longer needed. It stops at 8 teammates

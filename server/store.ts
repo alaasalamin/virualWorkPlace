@@ -11,6 +11,10 @@ const STATE_FILE = join(DATA_DIR, 'state.json');
 
 export type ModelKey = 'fable' | 'opus' | 'sonnet' | 'haiku';
 
+// Every model below takes all of these.
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
 export const MODELS: Record<ModelKey, string> = {
   fable: 'claude-fable-5-2',
   opus: 'claude-opus-5-6',
@@ -33,6 +37,8 @@ export type Team = {
   allowRules?: string[];
   // The orchestrator may hire, pick models and skills, and let go of its own hires without asking the owner.
   freeHiring?: boolean;
+  // Everyone on the team, later hires included, works without asking first. The security duo is set one by one.
+  trusted?: boolean;
   // The team's VPS security duel: an attacker and a defender testing and hardening the owner's server.
   security?: Security;
   // The office's power switch. Off (the default) means nobody on the team runs: no Claude sessions, no processes.
@@ -77,6 +83,8 @@ export type Agent = {
   model: ModelKey;
   // Effort Claude Code reported for the last turn; null if the model has no effort levels, unset before the first turn.
   effort?: string | null;
+  // Effort the owner picked for this agent; unset leaves it to the model's default.
+  effortChoice?: Effort;
   project: string | null;
   cwd: string;
   isOrchestrator: boolean;
@@ -258,7 +266,7 @@ export function removeTeam(id: string) {
   save();
 }
 
-export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring' | 'security' | 'on'>>) {
+export function updateTeam(id: string, patch: Partial<Pick<Team, 'name' | 'check' | 'allowRules' | 'freeHiring' | 'trusted' | 'security' | 'on'>>) {
   const t = state.teams.find((x) => x.id === id);
   if (!t) return;
   Object.assign(t, patch);
@@ -286,6 +294,9 @@ export const findAgentByName = (name: string) =>
   state.agents.find((a) => a.name.toLowerCase() === name.trim().toLowerCase());
 export const teams = () => state.teams;
 export const getTeam = (id: string) => state.teams.find((t) => t.id === id);
+// Works without asking: ticked for this agent, or switched on for the whole team.
+export const isTrusted = (a: Agent) => !!a.trusted || (!a.isOrchestrator && !a.security && !!getTeam(a.teamId)?.trusted);
+
 // Whether the team's office is switched on. Teams start off, and so do teams from before the switch existed.
 export const isOn = (teamId: string) => !!getTeam(teamId)?.on;
 export const teamAt = (col: number, row: number) => state.teams.find((t) => t.col === col && t.row === row);
